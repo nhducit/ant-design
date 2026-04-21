@@ -1,159 +1,175 @@
-import * as React from 'react';
-import * as PropTypes from 'prop-types';
-import classNames from 'classnames';
-import { ListGridType, ColumnType } from './index';
-import { Col } from '../grid';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
-import { cloneElement } from '../_util/reactNode';
+import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
+import React, { useContext } from 'react';
+import { toArray } from '@rc-component/util';
+import { clsx } from 'clsx';
 
-export interface ListItemProps extends React.HTMLAttributes<HTMLDivElement> {
+import { cloneElement } from '../_util/reactNode';
+import { ConfigContext } from '../config-provider';
+import { Col } from '../grid';
+import { ListContext } from './context';
+
+export type ListItemSemanticName = keyof ListItemSemanticClassNames & keyof ListItemSemanticStyles;
+
+export type ListItemSemanticClassNames = {
+  actions?: string;
+  extra?: string;
+};
+
+export type ListItemSemanticStyles = {
+  actions?: React.CSSProperties;
+  extra?: React.CSSProperties;
+};
+
+export interface ListItemProps extends HTMLAttributes<HTMLDivElement> {
   className?: string;
-  children?: React.ReactNode;
+  classNames?: ListItemSemanticClassNames;
+  children?: ReactNode;
   prefixCls?: string;
-  style?: React.CSSProperties;
-  extra?: React.ReactNode;
-  actions?: React.ReactNode[];
-  grid?: ListGridType;
+  style?: CSSProperties;
+  styles?: ListItemSemanticStyles;
+  extra?: ReactNode;
+  actions?: ReactNode[];
+  colStyle?: CSSProperties;
 }
 
 export interface ListItemMetaProps {
-  avatar?: React.ReactNode;
+  avatar?: ReactNode;
   className?: string;
-  children?: React.ReactNode;
-  description?: React.ReactNode;
+  children?: ReactNode;
+  description?: ReactNode;
   prefixCls?: string;
-  style?: React.CSSProperties;
-  title?: React.ReactNode;
+  style?: CSSProperties;
+  title?: ReactNode;
 }
 
-export const Meta = (props: ListItemMetaProps) => (
-  <ConfigConsumer>
-    {({ getPrefixCls }: ConfigConsumerProps) => {
-      const {
-        prefixCls: customizePrefixCls,
-        className,
-        avatar,
-        title,
-        description,
-        ...others
-      } = props;
+type ListItemClassNamesModule = keyof Exclude<ListItemProps['classNames'], undefined>;
+type ListItemStylesModule = keyof Exclude<ListItemProps['styles'], undefined>;
 
-      const prefixCls = getPrefixCls('list', customizePrefixCls);
-      const classString = classNames(`${prefixCls}-item-meta`, className);
+export const Meta: React.FC<ListItemMetaProps> = ({
+  prefixCls: customizePrefixCls,
+  className,
+  avatar,
+  title,
+  description,
+  ...others
+}) => {
+  const { getPrefixCls } = useContext(ConfigContext);
 
-      const content = (
-        <div className={`${prefixCls}-item-meta-content`}>
-          {title && <h4 className={`${prefixCls}-item-meta-title`}>{title}</h4>}
-          {description && <div className={`${prefixCls}-item-meta-description`}>{description}</div>}
-        </div>
-      );
+  const prefixCls = getPrefixCls('list', customizePrefixCls);
+  const classString = clsx(`${prefixCls}-item-meta`, className);
 
-      return (
-        <div {...others} className={classString}>
-          {avatar && <div className={`${prefixCls}-item-meta-avatar`}>{avatar}</div>}
-          {(title || description) && content}
-        </div>
-      );
-    }}
-  </ConfigConsumer>
-);
+  const content = (
+    <div className={`${prefixCls}-item-meta-content`}>
+      {title && <h4 className={`${prefixCls}-item-meta-title`}>{title}</h4>}
+      {description && <div className={`${prefixCls}-item-meta-description`}>{description}</div>}
+    </div>
+  );
 
-function getGrid(grid: ListGridType, t: ColumnType) {
-  return grid[t] && Math.floor(24 / grid[t]!);
-}
+  return (
+    <div {...others} className={classString}>
+      {avatar && <div className={`${prefixCls}-item-meta-avatar`}>{avatar}</div>}
+      {(title || description) && content}
+    </div>
+  );
+};
 
-export default class Item extends React.Component<ListItemProps, any> {
-  static Meta: typeof Meta = Meta;
+const InternalItem = React.forwardRef<HTMLDivElement, ListItemProps>((props, ref) => {
+  const {
+    prefixCls: customizePrefixCls,
+    children,
+    actions,
+    extra,
+    styles,
+    className,
+    classNames: customizeClassNames,
+    colStyle,
+    ...others
+  } = props;
+  const { grid, itemLayout } = useContext(ListContext);
+  const { getPrefixCls, list } = useContext(ConfigContext);
 
-  static contextTypes = {
-    grid: PropTypes.any,
-    itemLayout: PropTypes.string,
+  const moduleClass = (moduleName: ListItemClassNamesModule) =>
+    clsx(list?.item?.classNames?.[moduleName], customizeClassNames?.[moduleName]);
+
+  const moduleStyle = (moduleName: ListItemStylesModule): React.CSSProperties => ({
+    ...list?.item?.styles?.[moduleName],
+    ...styles?.[moduleName],
+  });
+
+  const isItemContainsTextNodeAndNotSingular = () => {
+    const childNodes: React.ReactNode[] = toArray(children);
+    const hasTextNode = childNodes.some((node) => typeof node === 'string');
+    return hasTextNode && childNodes.length > 1;
   };
 
-  context: any;
-
-  isItemContainsTextNode() {
-    const { children } = this.props;
-    let result;
-    React.Children.forEach(children, (element: React.ReactElement<any>) => {
-      if (typeof element === 'string') {
-        result = true;
-      }
-    });
-    return result;
-  }
-
-  isFlexMode() {
-    const { extra } = this.props;
-    const { itemLayout } = this.context;
+  const isFlexMode = () => {
     if (itemLayout === 'vertical') {
       return !!extra;
     }
-    return !this.isItemContainsTextNode();
-  }
-
-  renderItem = ({ getPrefixCls }: ConfigConsumerProps) => {
-    const { grid, itemLayout } = this.context;
-    const {
-      prefixCls: customizePrefixCls,
-      children,
-      actions,
-      extra,
-      className,
-      ...others
-    } = this.props;
-    const prefixCls = getPrefixCls('list', customizePrefixCls);
-    const actionsContent = actions && actions.length > 0 && (
-      <ul className={`${prefixCls}-item-action`} key="actions">
-        {actions.map((action: React.ReactNode, i: number) => (
-          // eslint-disable-next-line react/no-array-index-key
-          <li key={`${prefixCls}-item-action-${i}`}>
-            {action}
-            {i !== actions.length - 1 && <em className={`${prefixCls}-item-action-split`} />}
-          </li>
-        ))}
-      </ul>
-    );
-    const Tag = grid ? 'div' : 'li';
-    const itemChildren = (
-      <Tag
-        {...(others as any)} // `li` element `onCopy` prop args is not same as `div`
-        className={classNames(`${prefixCls}-item`, className, {
-          [`${prefixCls}-item-no-flex`]: !this.isFlexMode(),
-        })}
-      >
-        {itemLayout === 'vertical' && extra
-          ? [
-              <div className={`${prefixCls}-item-main`} key="content">
-                {children}
-                {actionsContent}
-              </div>,
-              <div className={`${prefixCls}-item-extra`} key="extra">
-                {extra}
-              </div>,
-            ]
-          : [children, actionsContent, cloneElement(extra, { key: 'extra' })]}
-      </Tag>
-    );
-
-    return grid ? (
-      <Col
-        span={getGrid(grid, 'column')}
-        xs={getGrid(grid, 'xs')}
-        sm={getGrid(grid, 'sm')}
-        md={getGrid(grid, 'md')}
-        lg={getGrid(grid, 'lg')}
-        xl={getGrid(grid, 'xl')}
-        xxl={getGrid(grid, 'xxl')}
-      >
-        {itemChildren}
-      </Col>
-    ) : (
-      itemChildren
-    );
+    return !isItemContainsTextNodeAndNotSingular();
   };
 
-  render() {
-    return <ConfigConsumer>{this.renderItem}</ConfigConsumer>;
-  }
-}
+  const prefixCls = getPrefixCls('list', customizePrefixCls);
+  const actionsContent = actions && actions.length > 0 && (
+    <ul
+      className={clsx(`${prefixCls}-item-action`, moduleClass('actions'))}
+      key="actions"
+      style={moduleStyle('actions')}
+    >
+      {actions.map((action: ReactNode, i: number) => (
+        // eslint-disable-next-line react/no-array-index-key
+        <li key={`${prefixCls}-item-action-${i}`}>
+          {action}
+          {i !== actions.length - 1 && <em className={`${prefixCls}-item-action-split`} />}
+        </li>
+      ))}
+    </ul>
+  );
+  const Element = grid ? 'div' : 'li';
+  const itemChildren = (
+    <Element
+      {...(others as any)} // `li` element `onCopy` prop args is not same as `div`
+      {...(!grid ? { ref } : {})}
+      className={clsx(
+        `${prefixCls}-item`,
+        {
+          [`${prefixCls}-item-no-flex`]: !isFlexMode(),
+        },
+        className,
+      )}
+    >
+      {itemLayout === 'vertical' && extra
+        ? [
+            <div className={`${prefixCls}-item-main`} key="content">
+              {children}
+              {actionsContent}
+            </div>,
+            <div
+              className={clsx(`${prefixCls}-item-extra`, moduleClass('extra'))}
+              key="extra"
+              style={moduleStyle('extra')}
+            >
+              {extra}
+            </div>,
+          ]
+        : [children, actionsContent, cloneElement(extra, { key: 'extra' })]}
+    </Element>
+  );
+  return grid ? (
+    <Col ref={ref} flex={1} style={colStyle}>
+      {itemChildren}
+    </Col>
+  ) : (
+    itemChildren
+  );
+});
+
+export type ListItemTypeProps = typeof InternalItem & {
+  Meta: typeof Meta;
+};
+
+const Item = InternalItem as ListItemTypeProps;
+
+Item.Meta = Meta;
+
+export default Item;

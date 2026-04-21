@@ -1,22 +1,54 @@
-import * as React from 'react';
-import RcCalendar from 'rc-calendar';
-import MonthCalendar from 'rc-calendar/lib/MonthCalendar';
-import createPicker from './createPicker';
-import wrapPicker from './wrapPicker';
-import RangePicker from './RangePicker';
-import WeekPicker from './WeekPicker';
-import { DatePickerProps, DatePickerDecorator } from './interface';
+import dayjsGenerateConfig from '@rc-component/picker/generate/dayjs';
+import type { Dayjs } from 'dayjs';
 
-const DatePicker = wrapPicker(createPicker(RcCalendar), 'date') as React.ClassicComponentClass<
-  DatePickerProps
+import genPurePanel from '../_util/PurePanel';
+import generatePicker from './generatePicker';
+import type {
+  RangePickerProps as BaseRangePickerProps,
+  DatePickerPanelSemanticClassNames,
+  DatePickerPanelSemanticName,
+  DatePickerPanelSemanticStyles,
+  DatePickerSemanticClassNames,
+  DatePickerSemanticName,
+  DatePickerSemanticStyles,
+  PickerProps,
+  PickerPropsWithMultiple,
+} from './generatePicker/interface';
+
+export type DatePickerProps<
+  ValueType = Dayjs,
+  IsMultiple extends boolean = boolean,
+> = PickerPropsWithMultiple<Dayjs, PickerProps<Dayjs>, ValueType, IsMultiple>;
+export type MonthPickerProps<ValueType = Dayjs | Dayjs> = Omit<
+  DatePickerProps<ValueType>,
+  'picker'
 >;
+export type WeekPickerProps<ValueType = Dayjs | Dayjs> = Omit<DatePickerProps<ValueType>, 'picker'>;
+export type RangePickerProps = BaseRangePickerProps<Dayjs>;
 
-const MonthPicker = wrapPicker(createPicker(MonthCalendar), 'month');
+export type {
+  DatePickerPanelSemanticClassNames,
+  DatePickerPanelSemanticName,
+  DatePickerPanelSemanticStyles,
+  DatePickerSemanticClassNames,
+  DatePickerSemanticName,
+  DatePickerSemanticStyles,
+};
 
-Object.assign(DatePicker, {
-  RangePicker: wrapPicker(RangePicker, 'date'),
-  MonthPicker,
-  WeekPicker: wrapPicker(WeekPicker, 'week'),
-});
+const DatePicker = generatePicker<Dayjs>(dayjsGenerateConfig);
 
-export default DatePicker as DatePickerDecorator;
+export type DatePickerType = typeof DatePicker & {
+  _InternalPanelDoNotUseOrYouWillBeFired: typeof PurePanel;
+  _InternalRangePanelDoNotUseOrYouWillBeFired: typeof PureRangePanel;
+  generatePicker: typeof generatePicker;
+};
+
+// We don't care debug panel
+/* istanbul ignore next */
+const PurePanel = genPurePanel(DatePicker, 'popupAlign', undefined, 'picker');
+(DatePicker as DatePickerType)._InternalPanelDoNotUseOrYouWillBeFired = PurePanel;
+const PureRangePanel = genPurePanel(DatePicker.RangePicker, 'popupAlign', undefined, 'picker');
+(DatePicker as DatePickerType)._InternalRangePanelDoNotUseOrYouWillBeFired = PureRangePanel;
+(DatePicker as DatePickerType).generatePicker = generatePicker;
+
+export default DatePicker as DatePickerType;

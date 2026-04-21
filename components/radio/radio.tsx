@@ -1,93 +1,166 @@
 import * as React from 'react';
-import * as PropTypes from 'prop-types';
-import RcCheckbox from 'rc-checkbox';
-import classNames from 'classnames';
-import shallowEqual from 'shallowequal';
-import RadioGroup from './group';
-import RadioButton from './radioButton';
-import { RadioProps, RadioChangeEvent, RadioGroupContext } from './interface';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
+import RcCheckbox from '@rc-component/checkbox';
+import { composeRef } from '@rc-component/util/lib/ref';
+import { clsx } from 'clsx';
 
-export default class Radio extends React.Component<RadioProps, {}> {
-  static Group: typeof RadioGroup;
+import { useMergeSemantic } from '../_util/hooks';
+import type { SemanticClassNamesType, SemanticStylesType } from '../_util/hooks';
+import { devUseWarning } from '../_util/warning';
+import Wave from '../_util/wave';
+import { TARGET_CLS } from '../_util/wave/interface';
+import useBubbleLock from '../checkbox/useBubbleLock';
+import { useComponentConfig } from '../config-provider/context';
+import DisabledContext from '../config-provider/DisabledContext';
+import useCSSVarCls from '../config-provider/hooks/useCSSVarCls';
+import { FormItemInputContext } from '../form/context';
+import RadioGroupContext, { RadioOptionTypeContext } from './context';
+import type {
+  RadioChangeEvent,
+  RadioProps,
+  RadioRef,
+  RadioSemanticClassNames,
+  RadioSemanticStyles,
+} from './interface';
+import useStyle from './style';
 
-  static Button: typeof RadioButton;
+const InternalRadio: React.ForwardRefRenderFunction<RadioRef, RadioProps> = (props, ref) => {
+  const groupContext = React.useContext(RadioGroupContext);
+  const radioOptionTypeContext = React.useContext(RadioOptionTypeContext);
 
-  static defaultProps = {
-    type: 'radio',
-  };
+  const {
+    getPrefixCls,
+    direction,
+    className: contextClassName,
+    style: contextStyle,
+    classNames: contextClassNames,
+    styles: contextStyles,
+  } = useComponentConfig('radio');
+  const innerRef = React.useRef<RadioRef>(null);
+  const mergedRef = composeRef(ref, innerRef);
+  const { isFormItemInput } = React.useContext(FormItemInputContext);
 
-  static contextTypes = {
-    radioGroup: PropTypes.any,
-  };
+  if (process.env.NODE_ENV !== 'production') {
+    const warning = devUseWarning('Radio');
 
-  context: any;
-
-  private rcCheckbox: any;
-
-  shouldComponentUpdate(nextProps: RadioProps, nextState: {}, nextContext: RadioGroupContext) {
-    return (
-      !shallowEqual(this.props, nextProps) ||
-      !shallowEqual(this.state, nextState) ||
-      !shallowEqual(this.context.radioGroup, nextContext.radioGroup)
-    );
+    warning(!('optionType' in props), 'usage', '`optionType` is only support in Radio.Group.');
   }
 
-  saveCheckbox = (node: any) => {
-    this.rcCheckbox = node;
+  const onChange = (e: RadioChangeEvent) => {
+    props.onChange?.(e);
+    groupContext?.onChange?.(e);
   };
 
-  onChange = (e: RadioChangeEvent) => {
-    if (this.props.onChange) {
-      this.props.onChange(e);
-    }
+  const {
+    prefixCls: customizePrefixCls,
+    className,
+    rootClassName,
+    children,
+    style,
+    title,
+    classNames,
+    styles,
+    ...restProps
+  } = props;
+  const radioPrefixCls = getPrefixCls('radio', customizePrefixCls);
 
-    if (this.context.radioGroup && this.context.radioGroup.onChange) {
-      this.context.radioGroup.onChange(e);
-    }
+  const isButtonType = (groupContext?.optionType || radioOptionTypeContext) === 'button';
+  const prefixCls = isButtonType ? `${radioPrefixCls}-button` : radioPrefixCls;
+
+  // Style
+  const rootCls = useCSSVarCls(radioPrefixCls);
+  const [hashId, cssVarCls] = useStyle(radioPrefixCls, rootCls);
+
+  const radioProps: RadioProps = { ...restProps };
+
+  // ===================== Disabled =====================
+  const disabled = React.useContext(DisabledContext);
+
+  // ====================== Checked ======================
+  let mergedChecked = radioProps.checked;
+  if (groupContext) {
+    radioProps.name = groupContext.name;
+    radioProps.onChange = onChange;
+    mergedChecked = props.value === groupContext.value;
+    radioProps.disabled = radioProps.disabled ?? groupContext.disabled;
+  }
+
+  radioProps.disabled = radioProps.disabled ?? disabled;
+
+  // =========== Merged Props for Semantic ===========
+  const mergedProps: RadioProps = {
+    ...props,
+    ...radioProps,
+    checked: mergedChecked,
   };
 
-  focus() {
-    this.rcCheckbox.focus();
-  }
+  const [mergedClassNames, mergedStyles] = useMergeSemantic<
+    SemanticClassNamesType<RadioProps, RadioSemanticClassNames>,
+    SemanticStylesType<RadioProps, RadioSemanticStyles>,
+    RadioProps
+  >([contextClassNames, classNames], [contextStyles, styles], {
+    props: mergedProps,
+  });
 
-  blur() {
-    this.rcCheckbox.blur();
-  }
-
-  renderRadio = ({ getPrefixCls }: ConfigConsumerProps) => {
-    const { props, context } = this;
-    const { prefixCls: customizePrefixCls, className, children, style, ...restProps } = props;
-    const { radioGroup } = context;
-    const prefixCls = getPrefixCls('radio', customizePrefixCls);
-    const radioProps: RadioProps = { ...restProps };
-    if (radioGroup) {
-      radioProps.name = radioGroup.name;
-      radioProps.onChange = this.onChange;
-      radioProps.checked = props.value === radioGroup.value;
-      radioProps.disabled = props.disabled || radioGroup.disabled;
-    }
-    const wrapperClassString = classNames(className, {
-      [`${prefixCls}-wrapper`]: true,
-      [`${prefixCls}-wrapper-checked`]: radioProps.checked,
+  const wrapperClassString = clsx(
+    `${prefixCls}-wrapper`,
+    {
+      [`${prefixCls}-wrapper-checked`]: mergedChecked,
       [`${prefixCls}-wrapper-disabled`]: radioProps.disabled,
-    });
+      [`${prefixCls}-wrapper-rtl`]: direction === 'rtl',
+      [`${prefixCls}-wrapper-in-form-item`]: isFormItemInput,
+      [`${prefixCls}-wrapper-block`]: !!groupContext?.block,
+    },
+    contextClassName,
+    className,
+    rootClassName,
+    mergedClassNames.root,
+    hashId,
+    cssVarCls,
+    rootCls,
+  );
 
-    return (
-      // eslint-disable-next-line jsx-a11y/label-has-associated-control
+  // ============================ Event Lock ============================
+  const [onLabelClick, onInputClick] = useBubbleLock(radioProps.onClick);
+
+  // ============================== Render ==============================
+  return (
+    <Wave component="Radio" disabled={radioProps.disabled}>
       <label
         className={wrapperClassString}
-        style={style}
+        style={{ ...mergedStyles.root, ...contextStyle, ...style }}
         onMouseEnter={props.onMouseEnter}
         onMouseLeave={props.onMouseLeave}
+        title={title}
+        onClick={onLabelClick}
       >
-        <RcCheckbox {...radioProps} prefixCls={prefixCls} ref={this.saveCheckbox} />
-        {children !== undefined ? <span>{children}</span> : null}
+        {/* @ts-ignore */}
+        <RcCheckbox
+          {...radioProps}
+          checked={mergedChecked}
+          className={clsx(mergedClassNames.icon, { [TARGET_CLS]: !isButtonType })}
+          style={mergedStyles.icon}
+          type="radio"
+          prefixCls={prefixCls}
+          ref={mergedRef}
+          onClick={onInputClick}
+        />
+        {children !== undefined ? (
+          <span
+            className={clsx(`${prefixCls}-label`, mergedClassNames.label)}
+            style={mergedStyles.label}
+          >
+            {children}
+          </span>
+        ) : null}
       </label>
-    );
-  };
+    </Wave>
+  );
+};
 
-  render() {
-    return <ConfigConsumer>{this.renderRadio}</ConfigConsumer>;
-  }
+const Radio = React.forwardRef<RadioRef, RadioProps>(InternalRadio);
+
+if (process.env.NODE_ENV !== 'production') {
+  Radio.displayName = 'Radio';
 }
+
+export default Radio;

@@ -1,11 +1,45 @@
 import * as React from 'react';
-import { polyfill } from 'react-lifecycles-compat';
-import RcTooltip from 'rc-tooltip';
-import classNames from 'classnames';
-import getPlacements, { AdjustOverflow, PlacementsConfig } from './placements';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
+import RcTooltip from '@rc-component/tooltip';
+import type { placements as Placements } from '@rc-component/tooltip/lib/placements';
+import type {
+  TooltipProps as RcTooltipProps,
+  TooltipRef as RcTooltipRef,
+} from '@rc-component/tooltip/lib/Tooltip';
+import type { BuildInPlacements } from '@rc-component/trigger';
+import { useControlledState } from '@rc-component/util';
+import { clsx } from 'clsx';
 
-export { AdjustOverflow, PlacementsConfig };
+import type { PresetColorType } from '../_util/colors';
+import ContextIsolator from '../_util/ContextIsolator';
+import type { RenderFunction } from '../_util/getRenderPropValue';
+import { useMergeSemantic, useZIndex } from '../_util/hooks';
+import type { SemanticClassNamesType, SemanticStylesType } from '../_util/hooks';
+import { getTransitionName } from '../_util/motion';
+import type { AdjustOverflow, PlacementsConfig } from '../_util/placements';
+import getPlacements from '../_util/placements';
+import { cloneElement, isFragment } from '../_util/reactNode';
+import type { LiteralUnion } from '../_util/type';
+import { devUseWarning } from '../_util/warning';
+import ZIndexContext from '../_util/zindexContext';
+import { useComponentConfig } from '../config-provider/context';
+import useCSSVarCls from '../config-provider/hooks/useCSSVarCls';
+import TableMeasureRowContext from '../table/TableMeasureRowContext';
+import { useToken } from '../theme/internal';
+import useMergedArrow from './hook/useMergedArrow';
+import PurePanel from './PurePanel';
+import useStyle from './style';
+import UniqueProvider from './UniqueProvider';
+import { parseColor } from './util';
+
+export type { AdjustOverflow, PlacementsConfig };
+
+export interface TooltipRef {
+  forceAlign: VoidFunction;
+  /** Wrapped dom element. Not promise valid if child not support ref */
+  nativeElement: HTMLElement;
+  /** Popup dom element */
+  popupElement: HTMLDivElement;
+}
 
 export type TooltipPlacement =
   | 'top'
@@ -21,8 +55,6 @@ export type TooltipPlacement =
   | 'rightTop'
   | 'rightBottom';
 
-export type TooltipTrigger = 'hover' | 'focus' | 'click' | 'contextMenu';
-
 // https://github.com/react-component/tooltip
 // https://github.com/yiminghe/dom-align
 export interface TooltipAlignConfig {
@@ -34,253 +66,352 @@ export interface TooltipAlignConfig {
   useCssBottom?: boolean;
   useCssTransform?: boolean;
 }
-
-export interface AbstractTooltipProps {
-  prefixCls?: string;
-  overlayClassName?: string;
-  style?: React.CSSProperties;
-  className?: string;
-  overlayStyle?: React.CSSProperties;
-  placement?: TooltipPlacement;
-  builtinPlacements?: Object;
-  defaultVisible?: boolean;
-  visible?: boolean;
-  onVisibleChange?: (visible: boolean) => void;
-  mouseEnterDelay?: number;
-  mouseLeaveDelay?: number;
-  transitionName?: string;
-  trigger?: TooltipTrigger;
-  openClassName?: string;
-  arrowPointAtCenter?: boolean;
-  autoAdjustOverflow?: boolean | AdjustOverflow;
-  // getTooltipContainer had been rename to getPopupContainer
-  getTooltipContainer?: (triggerNode: HTMLElement) => HTMLElement;
-  getPopupContainer?: (triggerNode: HTMLElement) => HTMLElement;
-  children?: React.ReactNode;
-  // align is a more higher api
-  align?: TooltipAlignConfig;
-  /** Internal. Hide tooltip when hidden. This will be renamed in future. */
-  destroyTooltipOnHide?: boolean;
+// remove this after RcTooltip switch visible to open.
+interface LegacyTooltipProps
+  extends Partial<
+    Omit<
+      RcTooltipProps,
+      | 'children'
+      | 'visible'
+      | 'defaultVisible'
+      | 'onVisibleChange'
+      | 'afterVisibleChange'
+      | 'destroyTooltipOnHide'
+      | 'classNames'
+      | 'styles'
+    >
+  > {
+  open?: RcTooltipProps['visible'];
+  defaultOpen?: RcTooltipProps['defaultVisible'];
+  onOpenChange?: RcTooltipProps['onVisibleChange'];
+  afterOpenChange?: RcTooltipProps['afterVisibleChange'];
 }
 
-export type RenderFunction = () => React.ReactNode;
+export type TooltipSemanticName = keyof TooltipSemanticClassNames & keyof TooltipSemanticStyles;
 
-interface TooltipPropsWithOverlay extends AbstractTooltipProps {
-  title?: React.ReactNode | RenderFunction;
-  overlay: React.ReactNode | RenderFunction;
-}
-
-interface TooltipPropsWithTitle extends AbstractTooltipProps {
-  title: React.ReactNode | RenderFunction;
-  overlay?: React.ReactNode | RenderFunction;
-}
-
-export declare type TooltipProps = TooltipPropsWithTitle | TooltipPropsWithOverlay;
-
-const splitObject = (obj: any, keys: string[]) => {
-  const picked: any = {};
-  const omitted: any = { ...obj };
-  keys.forEach(key => {
-    if (obj && key in obj) {
-      picked[key] = obj[key];
-      delete omitted[key];
-    }
-  });
-  return { picked, omitted };
+export type TooltipSemanticClassNames = {
+  root?: string;
+  container?: string;
+  arrow?: string;
 };
 
-// Fix Tooltip won't hide at disabled button
-// mouse events don't trigger at disabled button in Chrome
-// https://github.com/react-component/tooltip/issues/18
-function getDisabledCompatibleChildren(element: React.ReactElement<any>) {
-  const elementType = element.type as any;
-  if (
-    (elementType.__ANT_BUTTON === true ||
-      elementType.__ANT_SWITCH === true ||
-      elementType.__ANT_CHECKBOX === true ||
-      element.type === 'button') &&
-    element.props.disabled
-  ) {
-    // Pick some layout related style properties up to span
-    // Prevent layout bugs like https://github.com/ant-design/ant-design/issues/5254
-    const { picked, omitted } = splitObject(element.props.style, [
-      'position',
-      'left',
-      'right',
-      'top',
-      'bottom',
-      'float',
-      'display',
-      'zIndex',
-    ]);
-    const spanStyle = {
-      display: 'inline-block', // default inline-block is important
-      ...picked,
-      cursor: 'not-allowed',
-      width: element.props.block ? '100%' : null,
-    };
-    const buttonStyle = {
-      ...omitted,
-      pointerEvents: 'none',
-    };
-    const child = React.cloneElement(element, {
-      style: buttonStyle,
-      className: null,
-    });
-    return (
-      <span style={spanStyle} className={element.props.className}>
-        {child}
-      </span>
-    );
-  }
-  return element;
+export type TooltipSemanticStyles = {
+  root?: React.CSSProperties;
+  container?: React.CSSProperties;
+  arrow?: React.CSSProperties;
+};
+
+export type TooltipClassNamesType = SemanticClassNamesType<TooltipProps, TooltipSemanticClassNames>;
+
+export type TooltipStylesType = SemanticStylesType<TooltipProps, TooltipSemanticStyles>;
+
+export interface AbstractTooltipProps extends LegacyTooltipProps {
+  style?: React.CSSProperties;
+  className?: string;
+  rootClassName?: string;
+  color?: LiteralUnion<PresetColorType>;
+  placement?: TooltipPlacement;
+  builtinPlacements?: typeof Placements;
+  openClassName?: string;
+  arrow?: boolean | { pointAtCenter?: boolean };
+  autoAdjustOverflow?: boolean | AdjustOverflow;
+  getPopupContainer?: (triggerNode: HTMLElement) => HTMLElement;
+  children?: React.ReactNode;
+
+  /**
+   * @since 5.25.0
+   */
+  destroyOnHidden?: boolean;
+
+  // ===================== Legacy ==============================
+  /** @deprecated Please use `destroyOnHidden` instead */
+  destroyTooltipOnHide?: boolean | { keepParent?: boolean };
+
+  /** @deprecated Please use `styles.root` instead */
+  overlayStyle?: React.CSSProperties;
+  /** @deprecated Please use `styles.container` instead */
+  overlayInnerStyle?: React.CSSProperties;
+  /** @deprecated Please use `classNames.root` instead */
+  overlayClassName?: string;
 }
 
-class Tooltip extends React.Component<TooltipProps, any> {
-  static defaultProps = {
-    placement: 'top' as TooltipPlacement,
-    transitionName: 'zoom-big-fast',
-    mouseEnterDelay: 0.1,
-    mouseLeaveDelay: 0.1,
-    arrowPointAtCenter: false,
-    autoAdjustOverflow: true,
+export interface TooltipProps extends AbstractTooltipProps {
+  title?: React.ReactNode | RenderFunction;
+  overlay?: React.ReactNode | RenderFunction;
+  classNames?: TooltipClassNamesType;
+  styles?: TooltipStylesType;
+}
+
+interface InternalTooltipProps extends TooltipProps {
+  /**
+   * @internal
+   * Internal props type with hidden properties
+   */
+  'data-popover-inject'?: boolean;
+}
+
+const InternalTooltip = React.forwardRef<TooltipRef, InternalTooltipProps>((props, ref) => {
+  const {
+    prefixCls: customizePrefixCls,
+    openClassName,
+    getTooltipContainer,
+    color,
+
+    children,
+    afterOpenChange,
+    arrow: tooltipArrow,
+    destroyTooltipOnHide,
+    destroyOnHidden,
+    title,
+    overlay,
+    trigger,
+    builtinPlacements,
+    autoAdjustOverflow = true,
+    motion,
+    getPopupContainer,
+    placement = 'top',
+    mouseEnterDelay = 0.1,
+    mouseLeaveDelay = 0.1,
+
+    rootClassName,
+
+    styles,
+    classNames,
+    onOpenChange,
+
+    // Legacy
+    overlayInnerStyle,
+    overlayStyle,
+    overlayClassName,
+
+    ...restProps
+  } = props;
+
+  const [, token] = useToken();
+
+  const {
+    getPopupContainer: getContextPopupContainer,
+    getPrefixCls,
+    direction,
+    className: contextClassName,
+    style: contextStyle,
+    classNames: contextClassNames,
+    styles: contextStyles,
+    arrow: contextArrow,
+    trigger: contextTrigger,
+  } = useComponentConfig('tooltip');
+
+  const mergedArrow = useMergedArrow(tooltipArrow, contextArrow);
+  const mergedShowArrow = mergedArrow.show;
+  const mergedTrigger = trigger || contextTrigger || 'hover';
+  const mergedGetPopupContainer = getPopupContainer || getContextPopupContainer;
+  const mergedDestroyOnHidden = destroyOnHidden ?? !!destroyTooltipOnHide;
+  const inTableMeasureRow = React.useContext(TableMeasureRowContext);
+
+  // ============================== Ref ===============================
+  const warning = devUseWarning('Tooltip');
+
+  const tooltipRef = React.useRef<RcTooltipRef>(null);
+
+  const forceAlign = () => {
+    tooltipRef.current?.forceAlign();
   };
 
-  static getDerivedStateFromProps(nextProps: TooltipProps) {
-    if ('visible' in nextProps) {
-      return { visible: nextProps.visible };
-    }
-    return null;
+  React.useImperativeHandle(ref, () => ({
+    forceAlign,
+    nativeElement: tooltipRef.current?.nativeElement!,
+    popupElement: tooltipRef.current?.popupElement!,
+  }));
+
+  // ============================== Warn ==============================
+  if (process.env.NODE_ENV !== 'production') {
+    [
+      ['overlayStyle', 'styles.root'],
+      ['overlayInnerStyle', 'styles.container'],
+      ['overlayClassName', 'classNames.root'],
+      ['destroyTooltipOnHide', 'destroyOnHidden'],
+    ].forEach(([deprecatedName, newName]) => {
+      warning.deprecated(!(deprecatedName in props), deprecatedName, newName);
+    });
+
+    warning(
+      !destroyTooltipOnHide || typeof destroyTooltipOnHide === 'boolean',
+      'usage',
+      '`destroyTooltipOnHide` no need config `keepParent` anymore. Please use `boolean` value directly.',
+    );
   }
 
-  private tooltip: typeof RcTooltip;
+  // ============================== Open ==============================
+  const [open, setOpen] = useControlledState(props.defaultOpen ?? false, props.open);
 
-  constructor(props: TooltipProps) {
-    super(props);
+  const noTitle = !title && !overlay && title !== 0; // overlay for old version compatibility
 
-    this.state = {
-      visible: !!props.visible || !!props.defaultVisible,
-    };
-  }
-
-  onVisibleChange = (visible: boolean) => {
-    const { onVisibleChange } = this.props;
-    if (!('visible' in this.props)) {
-      this.setState({ visible: this.isNoTitle() ? false : visible });
-    }
-    if (onVisibleChange && !this.isNoTitle()) {
-      onVisibleChange(visible);
+  const onInternalOpenChange = (vis: boolean) => {
+    setOpen(noTitle ? false : vis);
+    if (!noTitle && onOpenChange) {
+      onOpenChange(vis);
     }
   };
 
-  getPopupDomNode() {
-    return this.tooltip.getPopupDomNode();
-  }
-
-  getPlacements() {
-    const { builtinPlacements, arrowPointAtCenter, autoAdjustOverflow } = this.props;
+  const tooltipPlacements = React.useMemo<BuildInPlacements>(() => {
     return (
       builtinPlacements ||
       getPlacements({
-        arrowPointAtCenter,
-        verticalArrowShift: 8,
+        arrowPointAtCenter: mergedArrow?.pointAtCenter ?? false,
         autoAdjustOverflow,
+        arrowWidth: mergedShowArrow ? token.sizePopupArrow : 0,
+        borderRadius: token.borderRadius,
+        offset: token.marginXXS,
+        visibleFirst: true,
       })
     );
-  }
+  }, [mergedArrow, builtinPlacements, token, mergedShowArrow, autoAdjustOverflow]);
 
-  saveTooltip = (node: typeof RcTooltip) => {
-    this.tooltip = node;
+  const memoOverlay = React.useMemo<TooltipProps['overlay']>(() => {
+    if (title === 0) {
+      return title;
+    }
+    return overlay || title || '';
+  }, [overlay, title]);
+
+  const memoOverlayWrapper = (
+    <ContextIsolator space form>
+      {typeof memoOverlay === 'function' ? memoOverlay() : memoOverlay}
+    </ContextIsolator>
+  );
+
+  // =========== Merged Props for Semantic ===========
+  const mergedProps: TooltipProps = {
+    ...props,
+    trigger: mergedTrigger,
+    builtinPlacements: tooltipPlacements,
+    getPopupContainer: mergedGetPopupContainer,
+    destroyOnHidden: mergedDestroyOnHidden,
   };
 
-  // 动态设置动画点
-  onPopupAlign = (domNode: HTMLElement, align: any) => {
-    const placements: any = this.getPlacements();
-    // 当前返回的位置
-    const placement = Object.keys(placements).filter(
-      key =>
-        placements[key].points[0] === align.points[0] &&
-        placements[key].points[1] === align.points[1],
-    )[0];
-    if (!placement) {
-      return;
-    }
-    // 根据当前坐标设置动画点
-    const rect = domNode.getBoundingClientRect();
-    const transformOrigin = {
-      top: '50%',
-      left: '50%',
-    };
-    if (placement.indexOf('top') >= 0 || placement.indexOf('Bottom') >= 0) {
-      transformOrigin.top = `${rect.height - align.offset[1]}px`;
-    } else if (placement.indexOf('Top') >= 0 || placement.indexOf('bottom') >= 0) {
-      transformOrigin.top = `${-align.offset[1]}px`;
-    }
-    if (placement.indexOf('left') >= 0 || placement.indexOf('Right') >= 0) {
-      transformOrigin.left = `${rect.width - align.offset[0]}px`;
-    } else if (placement.indexOf('right') >= 0 || placement.indexOf('Left') >= 0) {
-      transformOrigin.left = `${-align.offset[0]}px`;
-    }
-    domNode.style.transformOrigin = `${transformOrigin.left} ${transformOrigin.top}`;
-  };
+  const [mergedClassNames, mergedStyles] = useMergeSemantic<
+    TooltipClassNamesType,
+    TooltipStylesType,
+    TooltipProps
+  >([contextClassNames, classNames], [contextStyles, styles], {
+    props: mergedProps,
+  });
 
-  isNoTitle() {
-    const { title, overlay } = this.props;
-    return !title && !overlay; // overlay for old version compatibility
+  const prefixCls = getPrefixCls('tooltip', customizePrefixCls);
+
+  const rootPrefixCls = getPrefixCls();
+
+  const injectFromPopover = props['data-popover-inject'];
+
+  let tempOpen = open;
+  // Hide tooltip when there is no title or in table measure row
+  if ((!('open' in props) && noTitle) || inTableMeasureRow) {
+    tempOpen = false;
   }
 
-  renderTooltip = ({
-    getPopupContainer: getContextPopupContainer,
-    getPrefixCls,
-  }: ConfigConsumerProps) => {
-    const { props, state } = this;
-    const {
-      prefixCls: customizePrefixCls,
-      title,
-      overlay,
-      openClassName,
-      getPopupContainer,
-      getTooltipContainer,
-    } = props;
-    const children = props.children as React.ReactElement<any>;
-    const prefixCls = getPrefixCls('tooltip', customizePrefixCls);
-    let { visible } = state;
-    // Hide tooltip when there is no title
-    if (!('visible' in props) && this.isNoTitle()) {
-      visible = false;
-    }
+  // ============================= Render =============================
+  const child =
+    React.isValidElement(children) && !isFragment(children) ? children : <span>{children}</span>;
+  const childProps = child.props;
+  const childCls =
+    !childProps.className || typeof childProps.className === 'string'
+      ? clsx(childProps.className, openClassName || `${prefixCls}-open`)
+      : childProps.className;
 
-    const child = getDisabledCompatibleChildren(
-      React.isValidElement(children) ? children : <span>{children}</span>,
-    );
+  // Style
+  const rootCls = useCSSVarCls(prefixCls);
+  const [hashId, cssVarCls] = useStyle(prefixCls, rootCls, !injectFromPopover);
 
-    const childProps = child.props;
-    const childCls = classNames(childProps.className, {
-      [openClassName || `${prefixCls}-open`]: true,
-    });
+  // Color
+  const colorInfo = parseColor(rootPrefixCls, prefixCls, color);
+  const arrowContentStyle = colorInfo.arrowStyle;
 
-    return (
-      <RcTooltip
-        {...this.props}
-        prefixCls={prefixCls}
-        getTooltipContainer={getPopupContainer || getTooltipContainer || getContextPopupContainer}
-        ref={this.saveTooltip}
-        builtinPlacements={this.getPlacements()}
-        overlay={overlay || title || ''}
-        visible={visible}
-        onVisibleChange={this.onVisibleChange}
-        onPopupAlign={this.onPopupAlign}
-      >
-        {visible ? React.cloneElement(child, { className: childCls }) : child}
-      </RcTooltip>
-    );
+  const themeCls = clsx(rootCls, hashId, cssVarCls);
+
+  const rootClassNames = clsx(
+    overlayClassName,
+    { [`${prefixCls}-rtl`]: direction === 'rtl' },
+    colorInfo.className,
+    rootClassName,
+    themeCls,
+    contextClassName,
+    mergedClassNames.root,
+  );
+
+  // ============================ zIndex ============================
+  const [zIndex, contextZIndex] = useZIndex('Tooltip', restProps.zIndex);
+
+  const containerStyle: React.CSSProperties = {
+    ...mergedStyles.container,
+    ...overlayInnerStyle,
+    ...colorInfo.overlayStyle,
   };
 
-  render() {
-    return <ConfigConsumer>{this.renderTooltip}</ConfigConsumer>;
-  }
+  const content = (
+    <RcTooltip
+      unique
+      {...restProps}
+      zIndex={zIndex}
+      showArrow={mergedShowArrow}
+      placement={placement}
+      mouseEnterDelay={mouseEnterDelay}
+      mouseLeaveDelay={mouseLeaveDelay}
+      prefixCls={prefixCls}
+      classNames={{
+        root: rootClassNames,
+        container: mergedClassNames.container,
+        arrow: mergedClassNames.arrow,
+        uniqueContainer: clsx(themeCls, mergedClassNames.container),
+      }}
+      styles={{
+        root: {
+          ...arrowContentStyle,
+          ...mergedStyles.root,
+          ...contextStyle,
+          ...overlayStyle,
+        },
+        container: containerStyle,
+        uniqueContainer: containerStyle,
+        arrow: mergedStyles.arrow,
+      }}
+      ref={tooltipRef}
+      overlay={memoOverlayWrapper}
+      visible={tempOpen}
+      onVisibleChange={onInternalOpenChange}
+      afterVisibleChange={afterOpenChange}
+      arrowContent={<span className={`${prefixCls}-arrow-content`} />}
+      motion={{
+        motionName: getTransitionName(
+          rootPrefixCls,
+          'zoom-big-fast',
+          typeof motion?.motionName === 'string' ? motion?.motionName : undefined,
+        ),
+        motionDeadline: 1000,
+      }}
+      trigger={mergedTrigger}
+      builtinPlacements={tooltipPlacements}
+      getTooltipContainer={mergedGetPopupContainer}
+      destroyOnHidden={mergedDestroyOnHidden}
+    >
+      {tempOpen ? cloneElement(child, { className: childCls }) : child}
+    </RcTooltip>
+  );
+
+  return <ZIndexContext.Provider value={contextZIndex}>{content}</ZIndexContext.Provider>;
+});
+
+type CompoundedComponent = typeof InternalTooltip & {
+  _InternalPanelDoNotUseOrYouWillBeFired: typeof PurePanel;
+  UniqueProvider: typeof UniqueProvider;
+};
+
+const Tooltip = InternalTooltip as CompoundedComponent;
+
+if (process.env.NODE_ENV !== 'production') {
+  Tooltip.displayName = 'Tooltip';
 }
 
-polyfill(Tooltip);
+Tooltip._InternalPanelDoNotUseOrYouWillBeFired = PurePanel;
+Tooltip.UniqueProvider = UniqueProvider;
 
 export default Tooltip;

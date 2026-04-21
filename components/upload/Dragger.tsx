@@ -1,15 +1,33 @@
 import * as React from 'react';
+
+import type { UploadProps } from './interface';
+import type { UploadRef } from './Upload';
 import Upload from './Upload';
-import { UploadProps } from './interface';
 
-export type DraggerProps = UploadProps & { height?: number };
+export type DraggerProps<T = any> = UploadProps<T> & { height?: number };
 
-// stick class comoponent to avoid React ref warning inside Form
-// https://github.com/ant-design/ant-design/issues/18707
-// eslint-disable-next-line react/prefer-stateless-function
-export default class Dragger extends React.Component<DraggerProps, any> {
-  render() {
-    const { props } = this;
-    return <Upload {...props} type="drag" style={{ ...props.style, height: props.height }} />;
-  }
+type DraggerType = (<T = any>(
+  props: DraggerProps<T> & React.RefAttributes<UploadRef<T>>,
+) => React.ReactElement | null) & { displayName?: string };
+
+const Dragger = React.forwardRef<UploadRef, DraggerProps<any>>((props, ref) => {
+  const { style, height, hasControlInside = false, children, ...restProps } = props;
+  const mergedStyle: React.CSSProperties = { ...style, height };
+  return (
+    <Upload
+      ref={ref}
+      hasControlInside={hasControlInside}
+      {...restProps}
+      style={mergedStyle}
+      type="drag"
+    >
+      {children}
+    </Upload>
+  );
+}) as unknown as DraggerType;
+
+if (process.env.NODE_ENV !== 'production') {
+  Dragger.displayName = 'Dragger';
 }
+
+export default Dragger;

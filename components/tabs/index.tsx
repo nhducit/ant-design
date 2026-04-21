@@ -1,199 +1,306 @@
 import * as React from 'react';
-import * as ReactDOM from 'react-dom';
-import RcTabs, { TabPane } from 'rc-tabs';
-import TabContent from 'rc-tabs/lib/TabContent';
-import classNames from 'classnames';
-import omit from 'omit.js';
-import TabBar from './TabBar';
-import Icon from '../icon';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
-import warning from '../_util/warning';
-import { isFlexSupported } from '../_util/styleChecker';
+import CloseOutlined from '@ant-design/icons/CloseOutlined';
+import EllipsisOutlined from '@ant-design/icons/EllipsisOutlined';
+import PlusOutlined from '@ant-design/icons/PlusOutlined';
+import type { TabsProps as RcTabsProps } from '@rc-component/tabs';
+import RcTabs from '@rc-component/tabs';
+import type { GetIndicatorSize } from '@rc-component/tabs/lib/hooks/useIndicator';
+import type { EditableConfig, MoreProps, Tab } from '@rc-component/tabs/lib/interface';
+import { clsx } from 'clsx';
+
+import { useMergeSemantic } from '../_util/hooks';
+import type { SemanticClassNamesType, SemanticStylesType } from '../_util/hooks';
+import { devUseWarning } from '../_util/warning';
+import { ConfigContext } from '../config-provider';
+import { useComponentConfig } from '../config-provider/context';
+import useCSSVarCls from '../config-provider/hooks/useCSSVarCls';
+import useSize from '../config-provider/hooks/useSize';
+import type { SizeType } from '../config-provider/SizeContext';
+import useAnimateConfig from './hooks/useAnimateConfig';
+import useLegacyItems from './hooks/useLegacyItems';
+import useStyle from './style';
+import TabPane from './TabPane';
+import type { TabPaneProps } from './TabPane';
 
 export type TabsType = 'line' | 'card' | 'editable-card';
-export type TabsPosition = 'top' | 'right' | 'bottom' | 'left';
 
-export interface TabsProps {
-  activeKey?: string;
-  defaultActiveKey?: string;
-  hideAdd?: boolean;
-  onChange?: (activeKey: string) => void;
-  onTabClick?: Function;
-  onPrevClick?: React.MouseEventHandler<HTMLElement>;
-  onNextClick?: React.MouseEventHandler<HTMLElement>;
-  tabBarExtraContent?: React.ReactNode | null;
-  tabBarStyle?: React.CSSProperties;
-  type?: TabsType;
-  tabPosition?: TabsPosition;
-  onEdit?: (targetKey: string | React.MouseEvent<HTMLElement>, action: 'add' | 'remove') => void;
-  size?: 'large' | 'default' | 'small';
-  style?: React.CSSProperties;
-  prefixCls?: string;
-  className?: string;
-  animated?: boolean | { inkBar: boolean; tabPane: boolean };
-  tabBarGutter?: number;
-  renderTabBar?: (
-    props: TabsProps,
-    DefaultTabBar: React.ComponentClass<any>,
-  ) => React.ReactElement<any>;
+export type TabPosition = 'top' | 'right' | 'bottom' | 'left';
+
+export type TabPlacement = 'top' | 'end' | 'bottom' | 'start';
+
+export type { TabPaneProps };
+
+export type TabsSemanticName = keyof TabsSemanticClassNames & keyof TabsSemanticStyles;
+
+export type TabsSemanticClassNames = {
+  root?: string;
+  item?: string;
+  indicator?: string;
+  content?: string;
+  header?: string;
+};
+
+export type TabsSemanticStyles = {
+  root?: React.CSSProperties;
+  item?: React.CSSProperties;
+  indicator?: React.CSSProperties;
+  content?: React.CSSProperties;
+  header?: React.CSSProperties;
+};
+
+export type TabsClassNamesType = SemanticClassNamesType<
+  TabsProps,
+  TabsSemanticClassNames,
+  {
+    popup?: { root?: string };
+  }
+>;
+
+export type TabsStylesType = SemanticStylesType<
+  TabsProps,
+  TabsSemanticStyles,
+  {
+    popup?: { root?: React.CSSProperties };
+  }
+>;
+
+export interface CompatibilityProps {
+  /** @deprecated Please use `destroyOnHidden` instead */
   destroyInactiveTabPane?: boolean;
 }
 
-// Tabs
-export interface TabPaneProps {
-  /** 选项卡头显示文字 */
-  tab?: React.ReactNode | string;
-  style?: React.CSSProperties;
-  closable?: boolean;
-  className?: string;
-  disabled?: boolean;
-  forceRender?: boolean;
-  key?: string;
+export interface TabsRef {
+  nativeElement: React.ComponentRef<typeof RcTabs> | null;
 }
 
-export default class Tabs extends React.Component<TabsProps, any> {
-  static TabPane = TabPane as React.ClassicComponentClass<TabPaneProps>;
+export interface BaseTabsProps {
+  type?: TabsType;
+  size?: SizeType;
+  hideAdd?: boolean;
+  centered?: boolean;
+  className?: string;
+  rootClassName?: string;
+  classNames?: TabsClassNamesType;
+  styles?: TabsStylesType;
+  /** @deprecated please use `tabPlacement` instead */
+  tabPosition?: TabPosition;
+  tabPlacement?: TabPlacement;
+  onEdit?: (e: React.MouseEvent | React.KeyboardEvent | string, action: 'add' | 'remove') => void;
+  children?: React.ReactNode;
+  /** @deprecated Please use `indicator={{ size: ... }}` instead */
+  indicatorSize?: GetIndicatorSize;
+  items?: (Tab & CompatibilityProps)[];
+}
 
-  static defaultProps = {
-    hideAdd: false,
-    tabPosition: 'top' as TabsPosition,
-  };
+export interface TabsProps
+  extends BaseTabsProps,
+    CompatibilityProps,
+    Omit<RcTabsProps, 'editable' | 'items' | 'classNames' | 'styles' | 'popupClassName'> {
+  addIcon?: React.ReactNode;
+  moreIcon?: React.ReactNode;
+  more?: MoreProps;
+  removeIcon?: React.ReactNode;
+  styles?: TabsStylesType;
+  classNames?: TabsClassNamesType;
+  /** @deprecated Please use `classNames.popup` instead */
+  popupClassName?: string;
+}
 
-  componentDidMount() {
-    const NO_FLEX = ' no-flex';
-    const tabNode = ReactDOM.findDOMNode(this) as Element;
-    if (tabNode && !isFlexSupported && tabNode.className.indexOf(NO_FLEX) === -1) {
-      tabNode.className += NO_FLEX;
-    }
+const InternalTabs = React.forwardRef<TabsRef, TabsProps>((props, ref) => {
+  const {
+    type,
+    className,
+    rootClassName,
+    size: customSize,
+    onEdit,
+    hideAdd,
+    centered,
+    addIcon,
+    removeIcon,
+    moreIcon,
+    more,
+    popupClassName,
+    children,
+    items,
+    animated,
+    style,
+    indicatorSize,
+    indicator,
+    classNames,
+    styles,
+    destroyInactiveTabPane,
+    destroyOnHidden,
+    tabPlacement,
+    tabPosition,
+    ...restProps
+  } = props;
+
+  const { prefixCls: customizePrefixCls } = restProps;
+
+  const {
+    getPrefixCls,
+    direction,
+    getPopupContainer,
+    className: contextClassName,
+    style: contextStyle,
+    classNames: contextClassNames,
+    styles: contextStyles,
+  } = useComponentConfig('tabs');
+
+  const { tabs } = React.useContext(ConfigContext);
+  const prefixCls = getPrefixCls('tabs', customizePrefixCls);
+  const rootCls = useCSSVarCls(prefixCls);
+  const [hashId, cssVarCls] = useStyle(prefixCls, rootCls);
+
+  const tabsRef = React.useRef<TabsRef['nativeElement']>(null);
+
+  React.useImperativeHandle(ref, () => ({
+    nativeElement: tabsRef.current,
+  }));
+
+  let editable: EditableConfig | undefined;
+  if (type === 'editable-card') {
+    editable = {
+      onEdit: (editType, { key, event }) => {
+        onEdit?.(editType === 'add' ? event : key!, editType);
+      },
+      removeIcon: removeIcon ?? tabs?.removeIcon ?? <CloseOutlined />,
+      addIcon: (addIcon ?? tabs?.addIcon) || <PlusOutlined />,
+      showAdd: hideAdd !== true,
+    };
   }
+  const rootPrefixCls = getPrefixCls();
 
-  removeTab = (targetKey: string, e: React.MouseEvent<HTMLElement>) => {
-    e.stopPropagation();
-    if (!targetKey) {
-      return;
-    }
-
-    const { onEdit } = this.props;
-    if (onEdit) {
-      onEdit(targetKey, 'remove');
-    }
-  };
-
-  handleChange = (activeKey: string) => {
-    const { onChange } = this.props;
-    if (onChange) {
-      onChange(activeKey);
-    }
-  };
-
-  createNewTab = (targetKey: React.MouseEvent<HTMLElement>) => {
-    const { onEdit } = this.props;
-    if (onEdit) {
-      onEdit(targetKey, 'add');
-    }
-  };
-
-  renderTabs = ({ getPrefixCls }: ConfigConsumerProps) => {
-    const {
-      prefixCls: customizePrefixCls,
-      className = '',
-      size,
-      type = 'line',
-      tabPosition,
-      children,
-      animated = true,
-      hideAdd,
-    } = this.props;
-    let { tabBarExtraContent } = this.props;
-
-    let tabPaneAnimated = typeof animated === 'object' ? animated.tabPane : animated;
-
-    // card tabs should not have animation
-    if (type !== 'line') {
-      tabPaneAnimated = 'animated' in this.props ? tabPaneAnimated : false;
-    }
+  if (process.env.NODE_ENV !== 'production') {
+    const warning = devUseWarning('Tabs');
+    [
+      ['popupClassName', 'classNames.popup'],
+      ['tabPosition', 'tabPlacement'],
+    ].forEach(([deprecatedName, newName]) => {
+      warning.deprecated(!(deprecatedName in props), deprecatedName, newName);
+    });
+    warning(
+      !('onPrevClick' in props) && !('onNextClick' in props),
+      'breaking',
+      '`onPrevClick` and `onNextClick` has been removed. Please use `onTabScroll` instead.',
+    );
 
     warning(
-      !(type.indexOf('card') >= 0 && (size === 'small' || size === 'large')),
-      'Tabs',
-      "`type=card|editable-card` doesn't have small or large size, it's by design.",
-    );
-    const prefixCls = getPrefixCls('tabs', customizePrefixCls);
-    const cls = classNames(className, {
-      [`${prefixCls}-vertical`]: tabPosition === 'left' || tabPosition === 'right',
-      [`${prefixCls}-${size}`]: !!size,
-      [`${prefixCls}-card`]: type.indexOf('card') >= 0,
-      [`${prefixCls}-${type}`]: true,
-      [`${prefixCls}-no-animation`]: !tabPaneAnimated,
-    });
-    // only card type tabs can be added and closed
-    let childrenWithClose: React.ReactElement<any>[] = [];
-    if (type === 'editable-card') {
-      childrenWithClose = [];
-      React.Children.forEach(children as React.ReactNode, (child, index) => {
-        if (!React.isValidElement(child)) return child;
-        let { closable } = child.props;
-        closable = typeof closable === 'undefined' ? true : closable;
-        const closeIcon = closable ? (
-          <Icon
-            type="close"
-            className={`${prefixCls}-close-x`}
-            onClick={e => this.removeTab(child.key as string, e)}
-          />
-        ) : null;
-        childrenWithClose.push(
-          React.cloneElement(child, {
-            tab: (
-              <div className={closable ? undefined : `${prefixCls}-tab-unclosable`}>
-                {child.props.tab}
-                {closeIcon}
-              </div>
-            ),
-            key: child.key || index,
-          }),
-        );
-      });
-      // Add new tab handler
-      if (!hideAdd) {
-        tabBarExtraContent = (
-          <span>
-            <Icon type="plus" className={`${prefixCls}-new-tab`} onClick={this.createNewTab} />
-            {tabBarExtraContent}
-          </span>
-        );
-      }
-    }
-
-    tabBarExtraContent = tabBarExtraContent ? (
-      <div className={`${prefixCls}-extra-content`}>{tabBarExtraContent}</div>
-    ) : null;
-
-    const { ...tabBarProps } = this.props;
-    const contentCls: string = classNames(
-      `${prefixCls}-${tabPosition}-content`,
-      type.indexOf('card') >= 0 && `${prefixCls}-card-content`,
+      !(indicatorSize || tabs?.indicatorSize),
+      'deprecated',
+      '`indicatorSize` has been deprecated. Please use `indicator={{ size: ... }}` instead.',
     );
 
-    return (
-      <RcTabs
-        {...this.props}
-        prefixCls={prefixCls}
-        className={cls}
-        tabBarPosition={tabPosition}
-        renderTabBar={() => (
-          <TabBar {...omit(tabBarProps, ['className'])} tabBarExtraContent={tabBarExtraContent} />
-        )}
-        renderTabContent={() => (
-          <TabContent className={contentCls} animated={tabPaneAnimated} animatedWithMargin />
-        )}
-        onChange={this.handleChange}
-      >
-        {childrenWithClose.length > 0 ? childrenWithClose : children}
-      </RcTabs>
+    warning.deprecated(
+      !(
+        'destroyInactiveTabPane' in props || items?.some((item) => 'destroyInactiveTabPane' in item)
+      ),
+      'destroyInactiveTabPane',
+      'destroyOnHidden',
     );
+  }
+
+  const size = useSize(customSize);
+
+  const mergedItems = useLegacyItems(items, children);
+
+  const mergedAnimated = useAnimateConfig(prefixCls, animated);
+
+  const mergedIndicator: TabsProps['indicator'] = {
+    align: indicator?.align ?? tabs?.indicator?.align,
+    size: indicator?.size ?? indicatorSize ?? tabs?.indicator?.size ?? tabs?.indicatorSize,
   };
 
-  render() {
-    return <ConfigConsumer>{this.renderTabs}</ConfigConsumer>;
-  }
+  const mergedPlacement: TabPosition | undefined = React.useMemo(() => {
+    const placement = tabPlacement ?? tabPosition ?? undefined;
+    const isRTL = direction === 'rtl';
+    switch (placement) {
+      case 'start':
+        return isRTL ? 'right' : 'left';
+      case 'end':
+        return isRTL ? 'left' : 'right';
+      default:
+        return placement;
+    }
+  }, [tabPlacement, tabPosition, direction]);
+
+  // =========== Merged Props for Semantic ===========
+  const mergedProps: TabsProps = {
+    ...props,
+    size,
+    tabPlacement: mergedPlacement as TabPlacement,
+    items: mergedItems,
+  };
+
+  // ========================= Style ==========================
+  const [mergedClassNames, mergedStyles] = useMergeSemantic<
+    TabsClassNamesType,
+    TabsStylesType,
+    TabsProps
+  >(
+    [contextClassNames, classNames],
+    [contextStyles, styles],
+    {
+      props: mergedProps,
+    },
+    {
+      popup: {
+        _default: 'root',
+      },
+    },
+  );
+
+  return (
+    <RcTabs
+      ref={tabsRef}
+      direction={direction}
+      getPopupContainer={getPopupContainer}
+      {...restProps}
+      items={mergedItems}
+      className={clsx(
+        {
+          [`${prefixCls}-large`]: size === 'large',
+          [`${prefixCls}-small`]: size === 'small',
+          [`${prefixCls}-card`]: ['card', 'editable-card'].includes(type!),
+          [`${prefixCls}-editable-card`]: type === 'editable-card',
+          [`${prefixCls}-centered`]: centered,
+        },
+        contextClassName,
+        className,
+        rootClassName,
+        mergedClassNames.root,
+        hashId,
+        cssVarCls,
+        rootCls,
+      )}
+      classNames={{
+        ...mergedClassNames,
+        popup: clsx(popupClassName, hashId, cssVarCls, rootCls, mergedClassNames.popup?.root),
+      }}
+      styles={mergedStyles}
+      style={{ ...mergedStyles.root, ...contextStyle, ...style }}
+      editable={editable}
+      more={{
+        icon: tabs?.more?.icon ?? tabs?.moreIcon ?? moreIcon ?? <EllipsisOutlined />,
+        transitionName: `${rootPrefixCls}-slide-up`,
+        ...more,
+      }}
+      prefixCls={prefixCls}
+      animated={mergedAnimated}
+      indicator={mergedIndicator}
+      destroyOnHidden={destroyOnHidden ?? destroyInactiveTabPane}
+      tabPosition={mergedPlacement}
+    />
+  );
+});
+
+type CompoundedComponent = typeof InternalTabs & { TabPane: typeof TabPane };
+
+const Tabs = InternalTabs as CompoundedComponent;
+Tabs.TabPane = TabPane;
+
+if (process.env.NODE_ENV !== 'production') {
+  Tabs.displayName = 'Tabs';
 }
+
+export default Tabs;

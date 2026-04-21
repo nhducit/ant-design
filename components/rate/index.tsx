@@ -1,78 +1,103 @@
 import * as React from 'react';
-import * as PropTypes from 'prop-types';
-import RcRate from 'rc-rate';
-import omit from 'omit.js';
-import Icon from '../icon';
+import StarFilled from '@ant-design/icons/StarFilled';
+import RcRate from '@rc-component/rate';
+import type { RateRef, RateProps as RcRateProps } from '@rc-component/rate/lib/Rate';
+import type { StarProps as RcStarProps } from '@rc-component/rate/lib/Star';
+import { clsx } from 'clsx';
+
+import { useComponentConfig } from '../config-provider/context';
+import DisabledContext from '../config-provider/DisabledContext';
+import useSize from '../config-provider/hooks/useSize';
+import type { SizeType } from '../config-provider/SizeContext';
 import Tooltip from '../tooltip';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
+import type { TooltipProps } from '../tooltip';
+import useStyle from './style';
 
-export interface RateProps {
-  prefixCls?: string;
-  count?: number;
-  value?: number;
-  defaultValue?: number;
-  allowHalf?: boolean;
-  allowClear?: boolean;
-  disabled?: boolean;
-  tooltips?: Array<string>;
-  onChange?: (value: number) => void;
-  onHoverChange?: (value: number) => void;
-  character?: React.ReactNode;
-  className?: string;
-  style?: React.CSSProperties;
+const isTooltipProps = (item: TooltipProps | string): item is TooltipProps => {
+  return typeof item === 'object' && item !== null;
+};
+
+export interface RateProps extends RcRateProps {
+  rootClassName?: string;
+  tooltips?: (TooltipProps | string)[];
+  size?: SizeType;
 }
 
-interface RateNodeProps {
-  index: number;
+const Rate = React.forwardRef<RateRef, RateProps>((props, ref) => {
+  const {
+    prefixCls,
+    className,
+    rootClassName,
+    style,
+    tooltips,
+    character = <StarFilled />,
+    disabled: customDisabled,
+    size,
+    ...rest
+  } = props;
+
+  const characterRender: RcStarProps['characterRender'] = (node, { index }) => {
+    if (!tooltips) {
+      return node;
+    }
+
+    const tooltipsItem = tooltips[index as number];
+
+    if (isTooltipProps(tooltipsItem)) {
+      return <Tooltip {...tooltipsItem}>{node}</Tooltip>;
+    }
+
+    return <Tooltip title={tooltipsItem as string}>{node}</Tooltip>;
+  };
+
+  const {
+    getPrefixCls,
+    direction,
+    className: contextClassName,
+    style: contextStyle,
+  } = useComponentConfig('rate');
+
+  const ratePrefixCls = getPrefixCls('rate', prefixCls);
+
+  // Style
+  const [hashId, cssVarCls] = useStyle(ratePrefixCls);
+
+  const mergedStyle: React.CSSProperties = { ...contextStyle, ...style };
+
+  // ===================== Disabled =====================
+  const disabled = React.useContext(DisabledContext);
+  const mergedDisabled = customDisabled ?? disabled;
+
+  // ===================== Size =====================
+  const mergedSize = useSize((ctx) => size ?? ctx);
+
+  return (
+    <RcRate
+      ref={ref}
+      character={character}
+      characterRender={characterRender}
+      disabled={mergedDisabled}
+      {...rest}
+      className={clsx(
+        {
+          [`${ratePrefixCls}-large`]: mergedSize === 'large',
+          [`${ratePrefixCls}-small`]: mergedSize === 'small',
+        },
+        className,
+        rootClassName,
+        hashId,
+        cssVarCls,
+        contextClassName,
+      )}
+      style={mergedStyle}
+      prefixCls={ratePrefixCls}
+      direction={direction}
+    />
+  );
+});
+
+if (process.env.NODE_ENV !== 'production') {
+  Rate.displayName = 'Rate';
 }
 
-export default class Rate extends React.Component<RateProps, any> {
-  static propTypes = {
-    prefixCls: PropTypes.string,
-    character: PropTypes.node,
-  };
-
-  static defaultProps = {
-    character: <Icon type="star" theme="filled" />,
-  };
-
-  private rcRate: any;
-
-  saveRate = (node: any) => {
-    this.rcRate = node;
-  };
-
-  characterRender = (node: React.ReactNode, { index }: RateNodeProps) => {
-    const { tooltips } = this.props;
-    if (!tooltips) return node;
-
-    return <Tooltip title={tooltips[index]}>{node}</Tooltip>;
-  };
-
-  focus() {
-    this.rcRate.focus();
-  }
-
-  blur() {
-    this.rcRate.blur();
-  }
-
-  renderRate = ({ getPrefixCls }: ConfigConsumerProps) => {
-    const { prefixCls, ...restProps } = this.props;
-
-    const rateProps = omit(restProps, ['tooltips']);
-
-    return (
-      <RcRate
-        ref={this.saveRate}
-        characterRender={this.characterRender}
-        {...rateProps}
-        prefixCls={getPrefixCls('rate', prefixCls)}
-      />
-    );
-  };
-
-  render() {
-    return <ConfigConsumer>{this.renderRate}</ConfigConsumer>;
-  }
-}
+export default Rate;

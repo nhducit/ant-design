@@ -1,26 +1,80 @@
 import * as React from 'react';
-import RcCollapse from 'rc-collapse';
-import classNames from 'classnames';
+import RightOutlined from '@ant-design/icons/RightOutlined';
+import type { CollapseProps as RcCollapseProps } from '@rc-component/collapse';
+import RcCollapse from '@rc-component/collapse';
+import type { CSSMotionProps } from '@rc-component/motion';
+import { omit, toArray } from '@rc-component/util';
+import { clsx } from 'clsx';
+
+import { useMergeSemantic } from '../_util/hooks';
+import type { SemanticClassNamesType, SemanticStylesType } from '../_util/hooks';
+import initCollapseMotion from '../_util/motion';
+import { cloneElement } from '../_util/reactNode';
+import { devUseWarning } from '../_util/warning';
+import { useComponentConfig } from '../config-provider/context';
+import useSize from '../config-provider/hooks/useSize';
+import type { SizeType } from '../config-provider/SizeContext';
+import type { CollapsibleType } from './CollapsePanel';
 import CollapsePanel from './CollapsePanel';
-import Icon from '../icon';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
-import animation from '../_util/openAnimation';
+import useStyle from './style';
 
-export type ExpandIconPosition = 'left' | 'right';
+export type ExpandIconPlacement = 'start' | 'end';
 
-export interface CollapseProps {
+export type CollapseSemanticName = keyof CollapseSemanticClassNames & keyof CollapseSemanticStyles;
+
+export type CollapseSemanticClassNames = {
+  root?: string;
+  header?: string;
+  title?: string;
+  body?: string;
+  icon?: string;
+};
+
+export type CollapseSemanticStyles = {
+  root?: React.CSSProperties;
+  header?: React.CSSProperties;
+  title?: React.CSSProperties;
+  body?: React.CSSProperties;
+  icon?: React.CSSProperties;
+};
+
+export type CollapseClassNamesType = SemanticClassNamesType<
+  CollapseProps,
+  CollapseSemanticClassNames
+>;
+
+export type CollapseStylesType = SemanticStylesType<CollapseProps, CollapseSemanticStyles>;
+
+export interface CollapseProps extends Pick<RcCollapseProps, 'items'> {
   activeKey?: Array<string | number> | string | number;
   defaultActiveKey?: Array<string | number> | string | number;
   /** 手风琴效果 */
   accordion?: boolean;
+  /** @deprecated Please use `destroyOnHidden` instead */
   destroyInactivePanel?: boolean;
-  onChange?: (key: string | string[]) => void;
+  /**
+   * @since 5.25.0
+   */
+  destroyOnHidden?: boolean;
+  onChange?: (key: string[]) => void;
   style?: React.CSSProperties;
   className?: string;
+  rootClassName?: string;
   bordered?: boolean;
   prefixCls?: string;
   expandIcon?: (panelProps: PanelProps) => React.ReactNode;
-  expandIconPosition?: ExpandIconPosition;
+  expandIconPlacement?: ExpandIconPlacement;
+  /** @deprecated Please use `expandIconPlacement` instead */
+  expandIconPosition?: ExpandIconPlacement;
+  ghost?: boolean;
+  size?: SizeType;
+  collapsible?: CollapsibleType;
+  /**
+   * @deprecated use `items` instead
+   */
+  children?: React.ReactNode;
+  classNames?: CollapseClassNamesType;
+  styles?: CollapseStylesType;
 }
 
 interface PanelProps {
@@ -30,60 +84,147 @@ interface PanelProps {
   style?: React.CSSProperties;
   showArrow?: boolean;
   forceRender?: boolean;
-  disabled?: boolean;
   extra?: React.ReactNode;
+  collapsible?: CollapsibleType;
+  classNames?: CollapseSemanticClassNames;
+  styles?: CollapseSemanticStyles;
 }
 
-export default class Collapse extends React.Component<CollapseProps, any> {
-  static Panel = CollapsePanel;
+const Collapse = React.forwardRef<HTMLDivElement, CollapseProps>((props, ref) => {
+  const {
+    getPrefixCls,
+    direction,
+    expandIcon: contextExpandIcon,
+    className: contextClassName,
+    style: contextStyle,
+    classNames: contextClassNames,
+    styles: contextStyles,
+  } = useComponentConfig('collapse');
 
-  static defaultProps = {
-    bordered: true,
-    openAnimation: { ...animation, appear() {} },
-    expandIconPosition: 'left',
+  const {
+    prefixCls: customizePrefixCls,
+    className,
+    rootClassName,
+    style,
+    bordered = true,
+    ghost,
+    size: customizeSize,
+    expandIconPlacement,
+    expandIconPosition,
+    children,
+    destroyInactivePanel,
+    destroyOnHidden,
+    expandIcon,
+    classNames,
+    styles,
+  } = props;
+
+  const mergedSize = useSize((ctx) => customizeSize ?? ctx ?? 'middle');
+  const prefixCls = getPrefixCls('collapse', customizePrefixCls);
+  const rootPrefixCls = getPrefixCls();
+  const [hashId, cssVarCls] = useStyle(prefixCls);
+  const mergedPlacement = expandIconPlacement ?? expandIconPosition ?? 'start';
+
+  // =========== Merged Props for Semantic ===========
+  const mergedProps: CollapseProps = {
+    ...props,
+    size: mergedSize,
+    bordered,
+    expandIconPlacement: mergedPlacement,
   };
 
-  renderExpandIcon = (panelProps: PanelProps = {}, prefixCls: string) => {
-    const { expandIcon } = this.props;
-    const icon = (expandIcon ? (
-      expandIcon(panelProps)
-    ) : (
-      <Icon type="right" rotate={panelProps.isActive ? 90 : undefined} />
-    )) as React.ReactNode;
+  const [mergedClassNames, mergedStyles] = useMergeSemantic<
+    CollapseClassNamesType,
+    CollapseStylesType,
+    CollapseProps
+  >([contextClassNames, classNames], [contextStyles, styles], {
+    props: mergedProps,
+  });
 
-    return React.isValidElement(icon)
-      ? React.cloneElement(icon as any, {
-          className: classNames(icon.props.className, `${prefixCls}-arrow`),
-        })
-      : icon;
-  };
+  const mergedExpandIcon = expandIcon ?? contextExpandIcon;
 
-  renderCollapse = ({ getPrefixCls }: ConfigConsumerProps) => {
-    const {
-      prefixCls: customizePrefixCls,
-      className = '',
-      bordered,
-      expandIconPosition,
-    } = this.props;
-    const prefixCls = getPrefixCls('collapse', customizePrefixCls);
-    const collapseClassName = classNames(
-      {
-        [`${prefixCls}-borderless`]: !bordered,
-        [`${prefixCls}-icon-position-${expandIconPosition}`]: true,
-      },
-      className,
-    );
-    return (
-      <RcCollapse
-        {...this.props}
-        expandIcon={(panelProps: PanelProps) => this.renderExpandIcon(panelProps, prefixCls)}
-        prefixCls={prefixCls}
-        className={collapseClassName}
-      />
-    );
-  };
-
-  render() {
-    return <ConfigConsumer>{this.renderCollapse}</ConfigConsumer>;
+  if (process.env.NODE_ENV !== 'production') {
+    const warning = devUseWarning('Collapse');
+    [
+      ['destroyInactivePanel', 'destroyOnHidden'],
+      ['expandIconPosition', 'expandIconPlacement'],
+    ].forEach(([deprecatedName, newName]) => {
+      warning.deprecated(!(deprecatedName in props), deprecatedName, newName);
+    });
   }
+
+  const renderExpandIcon = React.useCallback(
+    (panelProps: PanelProps = {}) => {
+      const icon =
+        typeof mergedExpandIcon === 'function' ? (
+          mergedExpandIcon(panelProps)
+        ) : (
+          <RightOutlined
+            rotate={panelProps.isActive ? (direction === 'rtl' ? -90 : 90) : undefined}
+            aria-label={panelProps.isActive ? 'expanded' : 'collapsed'}
+          />
+        );
+      return cloneElement(icon, (oriProps) => ({
+        className: clsx(oriProps.className, `${prefixCls}-arrow`),
+      }));
+    },
+    [mergedExpandIcon, prefixCls, direction],
+  );
+
+  const collapseClassName = clsx(
+    `${prefixCls}-icon-placement-${mergedPlacement}`,
+    {
+      [`${prefixCls}-borderless`]: !bordered,
+      [`${prefixCls}-rtl`]: direction === 'rtl',
+      [`${prefixCls}-ghost`]: !!ghost,
+      [`${prefixCls}-large`]: mergedSize === 'large',
+      [`${prefixCls}-small`]: mergedSize === 'small',
+    },
+    contextClassName,
+    className,
+    rootClassName,
+    hashId,
+    cssVarCls,
+    mergedClassNames.root,
+  );
+
+  const openMotion = React.useMemo<CSSMotionProps>(
+    () => ({
+      ...initCollapseMotion(rootPrefixCls),
+      motionAppear: false,
+      leavedClassName: `${prefixCls}-panel-hidden`,
+    }),
+    [rootPrefixCls, prefixCls],
+  );
+
+  const items = React.useMemo<React.ReactNode[] | null>(() => {
+    if (children) {
+      return toArray(children).map((child) => child);
+    }
+    return null;
+  }, [children]);
+
+  return (
+    // @ts-ignore
+    <RcCollapse
+      ref={ref}
+      openMotion={openMotion}
+      {...omit(props, ['rootClassName'])}
+      expandIcon={renderExpandIcon}
+      prefixCls={prefixCls}
+      className={collapseClassName}
+      style={{ ...mergedStyles.root, ...contextStyle, ...style }}
+      classNames={mergedClassNames}
+      styles={mergedStyles}
+      destroyOnHidden={destroyOnHidden ?? destroyInactivePanel}
+    >
+      {items}
+    </RcCollapse>
+  );
+});
+
+if (process.env.NODE_ENV !== 'production') {
+  Collapse.displayName = 'Collapse';
 }
+
+export default Object.assign(Collapse, { Panel: CollapsePanel });

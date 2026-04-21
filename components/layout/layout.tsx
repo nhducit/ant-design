@@ -1,132 +1,154 @@
 import * as React from 'react';
-import classNames from 'classnames';
-import createContext from '@ant-design/create-react-context';
-import { SiderProps } from './Sider';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
+import { omit } from '@rc-component/util';
+import { clsx } from 'clsx';
+
+import { ConfigContext } from '../config-provider';
+import { useComponentConfig } from '../config-provider/context';
+import { LayoutContext } from './context';
+import useHasSider from './hooks/useHasSider';
+import useStyle from './style';
 
 export interface GeneratorProps {
-  suffixCls: string;
-  tagName: 'header' | 'footer' | 'main' | 'section';
+  suffixCls?: string;
+  tagName: 'header' | 'footer' | 'main' | 'div';
+  displayName: string;
 }
+
 export interface BasicProps extends React.HTMLAttributes<HTMLDivElement> {
   prefixCls?: string;
+  suffixCls?: string;
+  rootClassName?: string;
   hasSider?: boolean;
 }
 
-export interface LayoutContextProps {
-  siderHook: {
-    addSider: (id: string) => void;
-    removeSider: (id: string) => void;
-  };
-}
-export const LayoutContext = createContext<LayoutContextProps>({
-  siderHook: {
-    addSider: () => null,
-    removeSider: () => null,
-  },
-});
-
 interface BasicPropsWithTagName extends BasicProps {
-  tagName: 'header' | 'footer' | 'main' | 'section';
+  tagName: 'header' | 'footer' | 'main' | 'div';
 }
 
-function generator({ suffixCls, tagName }: GeneratorProps) {
-  return (BasicComponent: any) => {
-    return class Adapter extends React.Component<BasicProps, any> {
-      static Header: any;
-
-      static Footer: any;
-
-      static Content: any;
-
-      static Sider: any;
-
-      renderComponent = ({ getPrefixCls }: ConfigConsumerProps) => {
-        const { prefixCls: customizePrefixCls } = this.props;
-        const prefixCls = getPrefixCls(suffixCls, customizePrefixCls);
-
-        return <BasicComponent prefixCls={prefixCls} tagName={tagName} {...this.props} />;
-      };
-
-      render() {
-        return <ConfigConsumer>{this.renderComponent}</ConfigConsumer>;
-      }
-    };
+const generator = ({ suffixCls, tagName, displayName }: GeneratorProps) => {
+  return (Component: React.ComponentType<BasicPropsWithTagName & React.RefAttributes<any>>) => {
+    const Adapter = React.forwardRef<HTMLElement, BasicProps>((props, ref) => (
+      <Component ref={ref} suffixCls={suffixCls} tagName={tagName} {...props} />
+    ));
+    if (process.env.NODE_ENV !== 'production') {
+      Adapter.displayName = displayName;
+    }
+    return Adapter;
   };
-}
-
-const Basic = (props: BasicPropsWithTagName) => {
-  const { prefixCls, className, children, tagName, ...others } = props;
-  const classString = classNames(className, prefixCls);
-  return React.createElement(tagName, { className: classString, ...others }, children);
 };
 
-interface BasicLayoutState {
-  siders: string[];
-}
+const Basic = React.forwardRef<HTMLDivElement, BasicPropsWithTagName>((props, ref) => {
+  const {
+    prefixCls: customizePrefixCls,
+    suffixCls,
+    className,
+    tagName: TagName,
+    ...others
+  } = props;
 
-class BasicLayout extends React.Component<BasicPropsWithTagName, BasicLayoutState> {
-  state = { siders: [] };
+  const { getPrefixCls } = React.useContext(ConfigContext);
+  const prefixCls = getPrefixCls('layout', customizePrefixCls);
 
-  getSiderHook() {
-    return {
-      addSider: (id: string) => {
-        this.setState(state => ({
-          siders: [...state.siders, id],
-        }));
+  const [hashId] = useStyle(prefixCls);
+
+  const prefixWithSuffixCls = suffixCls ? `${prefixCls}-${suffixCls}` : prefixCls;
+
+  return (
+    <TagName
+      className={clsx(customizePrefixCls || prefixWithSuffixCls, className, hashId)}
+      ref={ref}
+      {...others}
+    />
+  );
+});
+
+const BasicLayout = React.forwardRef<HTMLDivElement, BasicPropsWithTagName>((props, ref) => {
+  const { direction } = React.useContext(ConfigContext);
+
+  const [siders, setSiders] = React.useState<string[]>([]);
+
+  const {
+    prefixCls: customizePrefixCls,
+    className,
+    rootClassName,
+    children,
+    hasSider,
+    tagName: Tag,
+    style,
+    ...others
+  } = props;
+
+  const passedProps = omit(others, ['suffixCls']);
+
+  const {
+    getPrefixCls,
+    className: contextClassName,
+    style: contextStyle,
+  } = useComponentConfig('layout');
+  const prefixCls = getPrefixCls('layout', customizePrefixCls);
+
+  const mergedHasSider = useHasSider(siders, children, hasSider);
+
+  const [hashId, cssVarCls] = useStyle(prefixCls);
+  const classString = clsx(
+    prefixCls,
+    {
+      [`${prefixCls}-has-sider`]: mergedHasSider,
+      [`${prefixCls}-rtl`]: direction === 'rtl',
+    },
+    contextClassName,
+    className,
+    rootClassName,
+    hashId,
+    cssVarCls,
+  );
+
+  const contextValue = React.useMemo(
+    () => ({
+      siderHook: {
+        addSider: (id: string) => {
+          setSiders((prev) => [...prev, id]);
+        },
+        removeSider: (id: string) => {
+          setSiders((prev) => prev.filter((currentId) => currentId !== id));
+        },
       },
-      removeSider: (id: string) => {
-        this.setState(state => ({
-          siders: state.siders.filter(currentId => currentId !== id),
-        }));
-      },
-    };
-  }
+    }),
+    [],
+  );
 
-  render() {
-    const { prefixCls, className, children, hasSider, tagName: Tag, ...others } = this.props;
-    const classString = classNames(className, prefixCls, {
-      [`${prefixCls}-has-sider`]:
-        typeof hasSider === 'boolean' ? hasSider : this.state.siders.length > 0,
-    });
+  return (
+    <LayoutContext.Provider value={contextValue}>
+      <Tag ref={ref} className={classString} style={{ ...contextStyle, ...style }} {...passedProps}>
+        {children}
+      </Tag>
+    </LayoutContext.Provider>
+  );
+});
 
-    return (
-      <LayoutContext.Provider value={{ siderHook: this.getSiderHook() }}>
-        <Tag className={classString} {...others}>
-          {children}
-        </Tag>
-      </LayoutContext.Provider>
-    );
-  }
-}
-
-const Layout: React.ComponentClass<BasicProps> & {
-  Header: React.ComponentClass<BasicProps>;
-  Footer: React.ComponentClass<BasicProps>;
-  Content: React.ComponentClass<BasicProps>;
-  Sider: React.ComponentClass<SiderProps>;
-} = generator({
-  suffixCls: 'layout',
-  tagName: 'section',
+const Layout = generator({
+  tagName: 'div',
+  displayName: 'Layout',
 })(BasicLayout);
 
 const Header = generator({
-  suffixCls: 'layout-header',
+  suffixCls: 'header',
   tagName: 'header',
+  displayName: 'Header',
 })(Basic);
 
 const Footer = generator({
-  suffixCls: 'layout-footer',
+  suffixCls: 'footer',
   tagName: 'footer',
+  displayName: 'Footer',
 })(Basic);
 
 const Content = generator({
-  suffixCls: 'layout-content',
+  suffixCls: 'content',
   tagName: 'main',
+  displayName: 'Content',
 })(Basic);
 
-Layout.Header = Header;
-Layout.Footer = Footer;
-Layout.Content = Content;
+export { Content, Footer, Header };
 
 export default Layout;

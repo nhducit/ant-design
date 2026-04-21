@@ -1,17 +1,31 @@
 import * as React from 'react';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
+import { clsx } from 'clsx';
 
-export default class BreadcrumbSeparator extends React.Component<any> {
-  static __ANT_BREADCRUMB_SEPARATOR = true;
+import { ConfigContext } from '../config-provider';
+import BreadcrumbContext from './BreadcrumbContext';
 
-  renderSeparator = ({ getPrefixCls }: ConfigConsumerProps) => {
-    const { children } = this.props;
-    const prefixCls = getPrefixCls('breadcrumb');
+type CompoundedComponent = React.FC<React.PropsWithChildren> & {
+  /** @internal */
+  __ANT_BREADCRUMB_SEPARATOR: boolean;
+};
 
-    return <span className={`${prefixCls}-separator`}>{children || '/'}</span>;
-  };
+const BreadcrumbSeparator: CompoundedComponent = ({ children }) => {
+  const { getPrefixCls } = React.useContext(ConfigContext);
+  const prefixCls = getPrefixCls('breadcrumb');
+  const breadcrumbContext = React.useContext(BreadcrumbContext);
+  const { classNames: mergedClassNames, styles: mergedStyles } = breadcrumbContext;
 
-  render() {
-    return <ConfigConsumer>{this.renderSeparator}</ConfigConsumer>;
-  }
-}
+  return (
+    <li
+      className={clsx(`${prefixCls}-separator`, mergedClassNames?.separator)}
+      style={mergedStyles?.separator}
+      aria-hidden="true"
+    >
+      {children === '' ? children : children || '/'}
+    </li>
+  );
+};
+
+BreadcrumbSeparator.__ANT_BREADCRUMB_SEPARATOR = true;
+
+export default BreadcrumbSeparator;

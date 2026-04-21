@@ -1,277 +1,280 @@
+/* eslint-disable react/no-array-index-key */
 import * as React from 'react';
-import classNames from 'classnames';
-import toArray from 'rc-util/lib/Children/toArray';
-import warning from '../_util/warning';
-import ResponsiveObserve, {
-  Breakpoint,
-  BreakpointMap,
-  responsiveArray,
-} from '../_util/responsiveObserve';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
-import Col from './Col';
+import { clsx } from 'clsx';
 
-export interface DescriptionsItemProps {
-  prefixCls?: string;
-  className?: string;
-  label?: React.ReactNode;
-  children: React.ReactNode;
+import { useMergeSemantic } from '../_util/hooks';
+import type { SemanticClassNamesType, SemanticStylesType } from '../_util/hooks';
+import { isNumber } from '../_util/is';
+import type { Breakpoint } from '../_util/responsiveObserver';
+import { matchScreen } from '../_util/responsiveObserver';
+import { devUseWarning } from '../_util/warning';
+import { useComponentConfig } from '../config-provider/context';
+import useSize from '../config-provider/hooks/useSize';
+import type { SizeType } from '../config-provider/SizeContext';
+import useBreakpoint from '../grid/hooks/useBreakpoint';
+import DEFAULT_COLUMN_MAP from './constant';
+import DescriptionsContext from './DescriptionsContext';
+import type { DescriptionsContextProps } from './DescriptionsContext';
+import useItems from './hooks/useItems';
+import useRow from './hooks/useRow';
+import type { DescriptionsItemProps } from './Item';
+import DescriptionsItem from './Item';
+import Row from './Row';
+import useStyle from './style';
+
+interface CompoundedComponent {
+  Item: typeof DescriptionsItem;
+}
+
+export interface InternalDescriptionsItemType extends Omit<DescriptionsItemProps, 'span'> {
+  key?: React.Key;
+  filled?: boolean;
   span?: number;
 }
 
-const DescriptionsItem: React.SFC<DescriptionsItemProps> = ({ children }) =>
-  children as JSX.Element;
+export interface DescriptionsItemType extends Omit<DescriptionsItemProps, 'prefixCls'> {
+  key?: React.Key;
+}
+
+export type DescriptionsSemanticName = keyof DescriptionsSemanticClassNames &
+  keyof DescriptionsSemanticStyles;
+
+export type DescriptionsSemanticClassNames = {
+  root?: string;
+  header?: string;
+  title?: string;
+  extra?: string;
+  label?: string;
+  content?: string;
+};
+
+export type DescriptionsSemanticStyles = {
+  root?: React.CSSProperties;
+  header?: React.CSSProperties;
+  title?: React.CSSProperties;
+  extra?: React.CSSProperties;
+  label?: React.CSSProperties;
+  content?: React.CSSProperties;
+};
+
+export type DescriptionsClassNamesType = SemanticClassNamesType<
+  DescriptionsProps,
+  DescriptionsSemanticClassNames
+>;
+
+export type DescriptionsStylesType = SemanticStylesType<
+  DescriptionsProps,
+  DescriptionsSemanticStyles
+>;
 
 export interface DescriptionsProps {
   prefixCls?: string;
   className?: string;
+  rootClassName?: string;
   style?: React.CSSProperties;
   bordered?: boolean;
-  size?: 'middle' | 'small' | 'default';
+  /**
+   * Note: `default` is deprecated and will be removed in v7, please use `medium` instead.
+   */
+  size?: SizeType | 'default';
+  /**
+   * @deprecated use `items` instead
+   */
   children?: React.ReactNode;
   title?: React.ReactNode;
+  extra?: React.ReactNode;
   column?: number | Partial<Record<Breakpoint, number>>;
   layout?: 'horizontal' | 'vertical';
   colon?: boolean;
+  /**
+   * @deprecated use `styles.label` instead
+   */
+  labelStyle?: React.CSSProperties;
+  /**
+   * @deprecated use `styles.content` instead
+   */
+  contentStyle?: React.CSSProperties;
+  styles?: DescriptionsStylesType;
+  classNames?: DescriptionsClassNamesType;
+  items?: DescriptionsItemType[];
+  id?: string;
 }
 
-/**
- * Convert children into `column` groups.
- * @param children: DescriptionsItem
- * @param column: number
- */
-const generateChildrenRows = (
-  children: React.ReactNode,
-  column: number,
-): React.ReactElement<DescriptionsItemProps>[][] => {
-  const rows: React.ReactElement<DescriptionsItemProps>[][] = [];
-  let columns: React.ReactElement<DescriptionsItemProps>[] | null = null;
-  let leftSpans: number;
+const Descriptions: React.FC<DescriptionsProps> & CompoundedComponent = (props) => {
+  const {
+    prefixCls: customizePrefixCls,
+    title,
+    extra,
+    column,
+    colon = true,
+    bordered,
+    layout,
+    children,
+    className,
+    rootClassName,
+    style,
+    size: customizeSize,
+    labelStyle,
+    contentStyle,
+    styles,
+    items,
+    classNames,
+    ...restProps
+  } = props;
+  const {
+    getPrefixCls,
+    direction,
+    className: contextClassName,
+    style: contextStyle,
+    classNames: contextClassNames,
+    styles: contextStyles,
+  } = useComponentConfig('descriptions');
+  const prefixCls = getPrefixCls('descriptions', customizePrefixCls);
+  const screens = useBreakpoint();
 
-  const itemNodes = toArray(children);
-  itemNodes.forEach((node: React.ReactElement<DescriptionsItemProps>, index: number) => {
-    let itemNode = node;
+  // ============================== Warn ==============================
+  if (process.env.NODE_ENV !== 'production') {
+    const warning = devUseWarning('Descriptions');
 
-    if (!columns) {
-      leftSpans = column;
-      columns = [];
-      rows.push(columns);
-    }
+    warning.deprecated(customizeSize !== 'default', 'size="default"', 'size="large"');
 
-    // Always set last span to align the end of Descriptions
-    const lastItem = index === itemNodes.length - 1;
-    let lastSpanSame = true;
-    if (lastItem) {
-      lastSpanSame = !itemNode.props.span || itemNode.props.span === leftSpans;
-      itemNode = React.cloneElement(itemNode, {
-        span: leftSpans,
-      });
-    }
-
-    // Calculate left fill span
-    const { span = 1 } = itemNode.props;
-    columns.push(itemNode);
-    leftSpans -= span;
-
-    if (leftSpans <= 0) {
-      columns = null;
-
-      warning(
-        leftSpans === 0 && lastSpanSame,
-        'Descriptions',
-        'Sum of column `span` in a line exceeds `column` of Descriptions.',
-      );
-    }
-  });
-
-  return rows;
-};
-
-const renderRow = (
-  children: React.ReactElement<DescriptionsItemProps>[],
-  index: number,
-  { prefixCls }: { prefixCls: string },
-  bordered: boolean,
-  layout: 'horizontal' | 'vertical',
-  colon: boolean,
-) => {
-  const renderCol = (
-    colItem: React.ReactElement<DescriptionsItemProps>,
-    type: 'label' | 'content',
-    idx: number,
-  ) => {
-    return (
-      <Col
-        child={colItem}
-        bordered={bordered}
-        colon={colon}
-        type={type}
-        key={`${type}-${colItem.key || idx}`}
-        layout={layout}
-      />
-    );
-  };
-
-  const cloneChildren: JSX.Element[] = [];
-  const cloneContentChildren: JSX.Element[] = [];
-  toArray(children).forEach(
-    (childrenItem: React.ReactElement<DescriptionsItemProps>, idx: number) => {
-      cloneChildren.push(renderCol(childrenItem, 'label', idx));
-      if (layout === 'vertical') {
-        cloneContentChildren.push(renderCol(childrenItem, 'content', idx));
-      } else if (bordered) {
-        cloneChildren.push(renderCol(childrenItem, 'content', idx));
-      }
-    },
-  );
-
-  if (layout === 'vertical') {
-    return [
-      <tr className={`${prefixCls}-row`} key={`label-${index}`}>
-        {cloneChildren}
-      </tr>,
-      <tr className={`${prefixCls}-row`} key={`content-${index}`}>
-        {cloneContentChildren}
-      </tr>,
-    ];
-  }
-
-  return (
-    <tr className={`${prefixCls}-row`} key={index}>
-      {cloneChildren}
-    </tr>
-  );
-};
-
-const defaultColumnMap = {
-  xxl: 3,
-  xl: 3,
-  lg: 3,
-  md: 3,
-  sm: 2,
-  xs: 1,
-};
-
-class Descriptions extends React.Component<
-  DescriptionsProps,
-  {
-    screens: BreakpointMap;
-  }
-> {
-  static defaultProps: DescriptionsProps = {
-    size: 'default',
-    column: defaultColumnMap,
-  };
-
-  static Item: typeof DescriptionsItem = DescriptionsItem;
-
-  state: {
-    screens: BreakpointMap;
-  } = {
-    screens: {},
-  };
-
-  token: string;
-
-  componentDidMount() {
-    const { column } = this.props;
-    this.token = ResponsiveObserve.subscribe(screens => {
-      if (typeof column !== 'object') {
-        return;
-      }
-      this.setState({
-        screens,
-      });
+    [
+      ['labelStyle', 'styles.label'],
+      ['contentStyle', 'styles.content'],
+    ].forEach(([deprecatedName, newName]) => {
+      warning.deprecated(!(deprecatedName in props), deprecatedName, newName);
     });
   }
-
-  componentWillUnmount() {
-    ResponsiveObserve.unsubscribe(this.token);
-  }
-
-  getColumn(): number {
-    const { column } = this.props;
-    if (typeof column === 'object') {
-      for (let i = 0; i < responsiveArray.length; i++) {
-        const breakpoint: Breakpoint = responsiveArray[i];
-        if (this.state.screens[breakpoint] && column[breakpoint] !== undefined) {
-          return column[breakpoint] || defaultColumnMap[breakpoint];
-        }
-      }
+  // Column count
+  const mergedColumn = React.useMemo(() => {
+    if (isNumber(column)) {
+      return column;
     }
-    // If the configuration is not an object, it is a number, return number
-    if (typeof column === 'number') {
-      return column as number;
-    }
-    // If it is an object, but no response is found, this happens only in the test.
-    // Maybe there are some strange environments
-    return 3;
-  }
 
-  render() {
-    return (
-      <ConfigConsumer>
-        {({ getPrefixCls }: ConfigConsumerProps) => {
-          const {
-            className,
-            prefixCls: customizePrefixCls,
-            title,
-            size,
-            children,
-            bordered = false,
-            layout = 'horizontal',
-            colon = true,
-            style,
-          } = this.props;
-          const prefixCls = getPrefixCls('descriptions', customizePrefixCls);
+    return matchScreen(screens, { ...DEFAULT_COLUMN_MAP, ...column }) ?? 3;
+  }, [screens, column]);
 
-          const column = this.getColumn();
-          const cloneChildren = toArray(children)
-            .map((child: React.ReactElement<DescriptionsItemProps>) => {
-              if (React.isValidElement(child)) {
-                return React.cloneElement(child, {
-                  prefixCls,
-                });
-              }
-              return null;
-            })
-            .filter((node: React.ReactElement) => node);
+  // Items with responsive
+  const mergedItems = useItems(screens, items, children);
 
-          const childrenArray: Array<
-            React.ReactElement<DescriptionsItemProps>[]
-          > = generateChildrenRows(cloneChildren, column);
-          return (
-            <div
-              className={classNames(prefixCls, className, {
-                [`${prefixCls}-${size}`]: size !== 'default',
-                [`${prefixCls}-bordered`]: !!bordered,
-              })}
-              style={style}
-            >
-              {title && <div className={`${prefixCls}-title`}>{title}</div>}
-              <div className={`${prefixCls}-view`}>
-                <table>
-                  <tbody>
-                    {childrenArray.map((child, index) =>
-                      renderRow(
-                        child,
-                        index,
-                        {
-                          prefixCls,
-                        },
-                        bordered,
-                        layout,
-                        colon,
-                      ),
-                    )}
-                  </tbody>
-                </table>
+  const mergedSize = useSize(customizeSize);
+  const rows = useRow(mergedColumn, mergedItems);
+
+  const [hashId, cssVarCls] = useStyle(prefixCls);
+
+  // =========== Merged Props for Semantic ==========
+  const mergedProps: DescriptionsProps = {
+    ...props,
+    column: mergedColumn,
+    items: mergedItems,
+    size: mergedSize,
+  };
+
+  const [mergedClassNames, mergedStyles] = useMergeSemantic<
+    DescriptionsClassNamesType,
+    DescriptionsStylesType,
+    DescriptionsProps
+  >([contextClassNames, classNames], [contextStyles, styles], {
+    props: mergedProps,
+  });
+
+  // ======================== Render ========================
+  const memoizedValue = React.useMemo<DescriptionsContextProps>(
+    () => ({
+      labelStyle,
+      contentStyle,
+      styles: {
+        label: mergedStyles.label,
+        content: mergedStyles.content,
+      },
+      classNames: {
+        label: mergedClassNames.label,
+        content: mergedClassNames.content,
+      },
+    }),
+    [
+      labelStyle,
+      contentStyle,
+      mergedStyles.label,
+      mergedStyles.content,
+      mergedClassNames.label,
+      mergedClassNames.content,
+    ],
+  );
+
+  return (
+    <DescriptionsContext.Provider value={memoizedValue}>
+      <div
+        className={clsx(
+          prefixCls,
+          contextClassName,
+          mergedClassNames.root,
+          {
+            [`${prefixCls}-medium`]: mergedSize === 'medium' || mergedSize === 'middle',
+            [`${prefixCls}-small`]: mergedSize === 'small',
+            [`${prefixCls}-bordered`]: !!bordered,
+            [`${prefixCls}-rtl`]: direction === 'rtl',
+          },
+          className,
+          rootClassName,
+          hashId,
+          cssVarCls,
+        )}
+        style={{ ...contextStyle, ...mergedStyles.root, ...style }}
+        {...restProps}
+      >
+        {(title || extra) && (
+          <div
+            className={clsx(`${prefixCls}-header`, mergedClassNames.header)}
+            style={mergedStyles.header}
+          >
+            {title && (
+              <div
+                className={clsx(`${prefixCls}-title`, mergedClassNames.title)}
+                style={mergedStyles.title}
+              >
+                {title}
               </div>
-            </div>
-          );
-        }}
-      </ConfigConsumer>
-    );
-  }
+            )}
+            {extra && (
+              <div
+                className={clsx(`${prefixCls}-extra`, mergedClassNames.extra)}
+                style={mergedStyles.extra}
+              >
+                {extra}
+              </div>
+            )}
+          </div>
+        )}
+        <div className={`${prefixCls}-view`}>
+          <table>
+            <tbody>
+              {rows.map((row, index) => (
+                <Row
+                  key={index}
+                  index={index}
+                  colon={colon}
+                  prefixCls={prefixCls}
+                  vertical={layout === 'vertical'}
+                  bordered={bordered}
+                  row={row}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </DescriptionsContext.Provider>
+  );
+};
+
+if (process.env.NODE_ENV !== 'production') {
+  Descriptions.displayName = 'Descriptions';
 }
+
+export type { DescriptionsContextProps };
+export { DescriptionsContext };
+
+Descriptions.Item = DescriptionsItem;
 
 export default Descriptions;

@@ -1,60 +1,100 @@
 import * as React from 'react';
-import classNames from 'classnames';
-import PureRenderMixin from 'rc-util/lib/PureRenderMixin';
-import Lazyload from 'react-lazy-load';
-import Checkbox from '../checkbox';
+import DeleteOutlined from '@ant-design/icons/DeleteOutlined';
+import { clsx } from 'clsx';
 
-export default class ListItem extends React.Component<any, any> {
-  shouldComponentUpdate(...args: any[]) {
-    return PureRenderMixin.shouldComponentUpdate.apply(this, args);
+import type { KeyWiseTransferItem, TransferSemanticClassNames, TransferSemanticStyles } from '.';
+import { isNumber } from '../_util/is';
+import Checkbox from '../checkbox';
+import { useLocale } from '../locale';
+import defaultLocale from '../locale/en_US';
+
+type ListItemProps<RecordType> = {
+  prefixCls: string;
+  classNames: TransferSemanticClassNames;
+  styles: TransferSemanticStyles;
+  renderedText?: string | number;
+  renderedEl: React.ReactNode;
+  disabled?: boolean;
+  checked?: boolean;
+  onClick: (item: RecordType, e: React.MouseEvent<HTMLLIElement, MouseEvent>) => void;
+  onRemove?: (item: RecordType) => void;
+  item: RecordType;
+  showRemove?: boolean;
+};
+
+const ListItem = <RecordType extends KeyWiseTransferItem>(props: ListItemProps<RecordType>) => {
+  const {
+    prefixCls,
+    classNames,
+    styles,
+    renderedText,
+    renderedEl,
+    item,
+    checked,
+    disabled,
+    onClick,
+    onRemove,
+    showRemove,
+  } = props;
+  const mergedDisabled = disabled || item?.disabled;
+  const classes = clsx(`${prefixCls}-content-item`, classNames.item, {
+    [`${prefixCls}-content-item-disabled`]: mergedDisabled,
+    [`${prefixCls}-content-item-checked`]: checked && !mergedDisabled,
+  });
+
+  let title: string | undefined;
+  if (typeof renderedText === 'string' || isNumber(renderedText)) {
+    title = String(renderedText);
   }
 
-  render() {
-    const {
-      renderedText,
-      renderedEl,
-      item,
-      lazy,
-      checked,
-      disabled,
-      prefixCls,
-      onClick,
-    } = this.props;
+  const [contextLocale] = useLocale('Transfer', defaultLocale.Transfer);
 
-    const className = classNames({
-      [`${prefixCls}-content-item`]: true,
-      [`${prefixCls}-content-item-disabled`]: disabled || item.disabled,
-    });
+  const liProps: React.HTMLAttributes<HTMLLIElement> = {
+    className: classes,
+    style: styles.item,
+    title,
+  };
 
-    let title: string | undefined;
-    if (typeof renderedText === 'string' || typeof renderedText === 'number') {
-      title = String(renderedText);
-    }
+  const labelNode = (
+    <span
+      className={clsx(`${prefixCls}-content-item-text`, classNames.itemContent)}
+      style={styles.itemContent}
+    >
+      {renderedEl}
+    </span>
+  );
 
-    const listItem = (
-      <li
-        className={className}
-        title={title}
-        onClick={disabled || item.disabled ? undefined : () => onClick(item)}
-      >
-        <Checkbox checked={checked} disabled={disabled || item.disabled} />
-        <span className={`${prefixCls}-content-item-text`}>{renderedEl}</span>
+  if (showRemove) {
+    return (
+      <li {...liProps}>
+        {labelNode}
+        <button
+          type="button"
+          disabled={mergedDisabled}
+          className={`${prefixCls}-content-item-remove`}
+          aria-label={contextLocale?.remove}
+          onClick={() => onRemove?.(item)}
+        >
+          <DeleteOutlined />
+        </button>
       </li>
     );
-    let children: JSX.Element | null = null;
-    if (lazy) {
-      const lazyProps = {
-        height: 32,
-        offset: 500,
-        throttle: 0,
-        debounce: false,
-        ...lazy,
-      };
-      children = <Lazyload {...lazyProps}>{listItem}</Lazyload>;
-    } else {
-      children = listItem;
-    }
-
-    return children;
   }
-}
+
+  // Default click to select
+  liProps.onClick = mergedDisabled ? undefined : (event) => onClick(item, event);
+
+  return (
+    <li {...liProps}>
+      <Checkbox
+        className={clsx(`${prefixCls}-checkbox`, classNames.itemIcon)}
+        style={styles.itemIcon}
+        checked={checked}
+        disabled={mergedDisabled}
+      />
+      {labelNode}
+    </li>
+  );
+};
+
+export default React.memo(ListItem);

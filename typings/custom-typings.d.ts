@@ -1,73 +1,18 @@
-declare module '*.svg';
+/// <reference types="jquery" />
 
-declare module 'rc-calendar*';
+// https://github.com/facebook/create-react-app/blob/f09d3d3a52c1b938cecc977c2bbc0942ea0a7e70/packages/react-scripts/lib/react-app.d.ts#L42-L49
+declare module '*.svg' {
+  import type * as React from 'react';
 
-declare module 'rc-time-picker*';
+  export const ReactComponent: React.FC<React.SVGProps<SVGSVGElement>>;
 
-declare module 'rc-pagination/*';
+  const src: string;
+  export default src;
+}
 
-declare module 'omit.js';
+declare module 'jsonml-to-react-element';
 
-declare module 'rc-animate';
-
-declare module 'rc-util*';
-
-declare module 'css-animation*';
-
-declare module 'rc-select';
-
-declare module 'rc-cascader';
-
-declare module 'rc-checkbox';
-
-declare module 'rc-dropdown';
-
-declare module 'rc-editor-mention';
-
-declare module 'rc-tabs*';
-
-declare module 'rc-tree';
-declare module 'rc-tree/lib/util';
-
-declare module 'rc-tooltip*';
-
-declare module 'rc-calendar';
-
-declare module 'rc-input-number';
-
-declare module 'rc-collapse';
-
-declare module 'rc-notification';
-
-declare module 'rc-dialog';
-
-declare module 'rc-rate';
-
-declare module 'rc-queue-anim';
-
-declare module 'rc-slider';
-
-declare module 'rc-slider/lib/Slider';
-
-declare module 'rc-slider/lib/Range';
-
-declare module 'rc-slider/lib/Handle';
-
-declare module 'rc-steps';
-
-declare module 'rc-switch';
-
-declare module 'rc-table';
-
-declare module 'rc-tree-select';
-
-declare module 'rc-upload';
-
-declare module 'rc-form*';
-
-declare module 'react-lazy-load';
-
-declare module 'dom-closest';
+declare module 'jsonml.js/*';
 
 declare module '*.json' {
   const value: any;
@@ -75,7 +20,29 @@ declare module '*.json' {
   export default value;
 }
 
-declare module 'react-copy-to-clipboard';
+// https://github.com/umijs/dumi/pull/2281
+declare module '*.md' {
+  const content: React.FC;
+  export default content;
+}
 
-// https://github.com/ant-design/ant-design/pull/19254
-declare module 'react-lifecycles-compat';
+declare module '@npmcli/run-script' {
+  export default function runScript(options: {
+    [key: string]: string | string[] | boolean | NodeJS.ProcessEnv;
+  }): Promise<void>;
+}
+
+declare module '@microflash/rehype-figure';
+
+declare module 'dekko';
+
+declare module 'csstree-validator';
+
+declare module '*?raw' {
+  const content: string;
+  export default content;
+}
+
+interface Window {
+  gtag?: (...args: any[]) => void;
+}

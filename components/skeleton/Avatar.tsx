@@ -1,48 +1,59 @@
 import * as React from 'react';
-import classNames from 'classnames';
+import { clsx } from 'clsx';
 
-export interface SkeletonAvatarProps {
-  prefixCls?: string;
-  className?: string;
-  style?: object;
-  size?: 'large' | 'small' | 'default' | number;
+import { ConfigContext } from '../config-provider';
+import useSize from '../config-provider/hooks/useSize';
+import type { SkeletonElementProps } from './Element';
+import Element from './Element';
+import useStyle from './style';
+
+export interface AvatarProps extends Omit<SkeletonElementProps, 'shape'> {
   shape?: 'circle' | 'square';
 }
 
-// eslint-disable-next-line react/prefer-stateless-function
-class SkeletonAvatar extends React.Component<SkeletonAvatarProps, any> {
-  static defaultProps: Partial<SkeletonAvatarProps> = {
-    size: 'large',
-  };
+const SkeletonAvatar: React.FC<AvatarProps> = (props) => {
+  const {
+    prefixCls: customizePrefixCls,
+    className,
+    classNames,
+    rootClassName,
+    active,
+    style,
+    styles,
+    shape = 'circle',
+    size: customSize,
+    ...rest
+  } = props;
+  const { getPrefixCls } = React.useContext(ConfigContext);
+  const prefixCls = getPrefixCls('skeleton', customizePrefixCls);
+  const [hashId, cssVarCls] = useStyle(prefixCls);
+  const mergedSize = useSize((ctx) => customSize ?? ctx);
 
-  render() {
-    const { prefixCls, className, style, size, shape } = this.props;
+  const cls = clsx(
+    prefixCls,
+    `${prefixCls}-element`,
+    {
+      [`${prefixCls}-active`]: active,
+    },
+    classNames?.root,
+    className,
+    rootClassName,
+    hashId,
+    cssVarCls,
+  );
 
-    const sizeCls = classNames({
-      [`${prefixCls}-lg`]: size === 'large',
-      [`${prefixCls}-sm`]: size === 'small',
-    });
-
-    const shapeCls = classNames({
-      [`${prefixCls}-circle`]: shape === 'circle',
-      [`${prefixCls}-square`]: shape === 'square',
-    });
-
-    const sizeStyle: React.CSSProperties =
-      typeof size === 'number'
-        ? {
-            width: size,
-            height: size,
-            lineHeight: `${size}px`,
-          }
-        : {};
-    return (
-      <span
-        className={classNames(prefixCls, className, sizeCls, shapeCls)}
-        style={{ ...sizeStyle, ...style }}
+  return (
+    <div className={cls} style={styles?.root}>
+      <Element
+        prefixCls={`${prefixCls}-avatar`}
+        className={classNames?.content}
+        style={{ ...styles?.content, ...style }}
+        shape={shape}
+        size={mergedSize}
+        {...rest}
       />
-    );
-  }
-}
+    </div>
+  );
+};
 
 export default SkeletonAvatar;
