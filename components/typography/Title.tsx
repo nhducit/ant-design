@@ -1,24 +1,40 @@
 import * as React from 'react';
-import warning from 'warning';
-import Base, { BlockProps } from './Base';
-import { tupleNum, Omit } from '../_util/type';
+import type { JSX } from 'react';
 
-const TITLE_ELE_LIST = tupleNum(1, 2, 3, 4);
+import { devUseWarning } from '../_util/warning';
+import type { BlockProps } from './Base';
+import Base from './Base';
 
-type TitleProps = Omit<BlockProps & { level?: (typeof TITLE_ELE_LIST)[number] }, 'strong'>;
+const TITLE_ELE_LIST = [1, 2, 3, 4, 5] as const;
 
-const Title: React.SFC<TitleProps> = props => {
-  const { level = 1, ...restProps } = props;
-  let component: string;
+export interface TitleProps
+  extends Omit<BlockProps<'h1' | 'h2' | 'h3' | 'h4' | 'h5'>, 'strong'>,
+    Omit<
+      React.HTMLAttributes<HTMLHeadElement>,
+      'type' | keyof BlockProps<'h1' | 'h2' | 'h3' | 'h4' | 'h5'>
+    > {
+  level?: (typeof TITLE_ELE_LIST)[number];
+}
 
-  if (TITLE_ELE_LIST.indexOf(level) !== -1) {
-    component = `h${level}`;
-  } else {
-    warning(false, 'Title only accept `1 | 2 | 3 | 4` as `level` value.');
-    component = 'h1';
+const Title = React.forwardRef<HTMLElement, TitleProps>((props, ref) => {
+  const { level = 1, children, ...restProps } = props;
+  if (process.env.NODE_ENV !== 'production') {
+    const warning = devUseWarning('Typography.Title');
+
+    warning(
+      TITLE_ELE_LIST.includes(level),
+      'usage',
+      'Title only accept `1 | 2 | 3 | 4 | 5` as `level` value. And `5` need 4.6.0+ version.',
+    );
   }
-
-  return <Base {...restProps} component={component} />;
-};
+  const component: keyof JSX.IntrinsicElements = TITLE_ELE_LIST.includes(level)
+    ? `h${level}`
+    : `h1`;
+  return (
+    <Base ref={ref} {...restProps} component={component}>
+      {children}
+    </Base>
+  );
+});
 
 export default Title;

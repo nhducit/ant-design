@@ -1,84 +1,122 @@
 import * as React from 'react';
-import * as PropTypes from 'prop-types';
-import omit from 'omit.js';
-import DropDown, { DropDownProps } from '../dropdown/dropdown';
-import Icon from '../icon';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
+import { clsx } from 'clsx';
 
-export interface BreadcrumbItemProps {
-  prefixCls?: string;
+import { isNonNullable } from '../_util/is';
+import { ConfigContext } from '../config-provider';
+import type { DropdownProps } from '../dropdown/dropdown';
+import Dropdown from '../dropdown/dropdown';
+import type { ItemType } from './Breadcrumb';
+import BreadcrumbContext from './BreadcrumbContext';
+import BreadcrumbSeparator from './BreadcrumbSeparator';
+import { renderItem } from './useItemRender';
+
+export interface SeparatorType {
   separator?: React.ReactNode;
-  href?: string;
-  overlay?: DropDownProps['overlay'];
-  onClick?: React.MouseEventHandler<HTMLAnchorElement | HTMLSpanElement>;
+  key?: React.Key;
 }
 
-export default class BreadcrumbItem extends React.Component<BreadcrumbItemProps, any> {
-  static __ANT_BREADCRUMB_ITEM = true;
+type MenuType = NonNullable<DropdownProps['menu']>;
 
-  static defaultProps = {
-    separator: '/',
+interface MenuItem {
+  key?: React.Key;
+  title?: React.ReactNode;
+  label?: React.ReactNode;
+  path?: string;
+  href?: string;
+}
+
+export interface BreadcrumbItemProps extends SeparatorType {
+  prefixCls?: string;
+  href?: string;
+  menu?: Omit<MenuType, 'items'> & {
+    items?: MenuItem[];
   };
+  dropdownProps?: DropdownProps;
+  dropdownIcon?: React.ReactNode;
+  onClick?: React.MouseEventHandler<HTMLAnchorElement | HTMLSpanElement>;
+  className?: string;
+  style?: React.CSSProperties;
+  children?: React.ReactNode;
+}
 
-  static propTypes = {
-    prefixCls: PropTypes.string,
-    separator: PropTypes.oneOfType([PropTypes.string, PropTypes.element]),
-    href: PropTypes.string,
-  };
+export const InternalBreadcrumbItem: React.FC<BreadcrumbItemProps> = (props) => {
+  const { prefixCls, separator = '/', children, menu, dropdownProps, href, dropdownIcon } = props;
+  const breadcrumbContext = React.useContext(BreadcrumbContext);
+  const { classNames: mergedClassNames, styles: mergedStyles } = breadcrumbContext;
+  /** If overlay is have Wrap a Dropdown */
+  const renderBreadcrumbNode = (breadcrumbItem: React.ReactNode) => {
+    if (menu) {
+      const mergeDropDownProps: DropdownProps = {
+        ...dropdownProps,
+      };
 
-  renderBreadcrumbItem = ({ getPrefixCls }: ConfigConsumerProps) => {
-    const { prefixCls: customizePrefixCls, separator, children, ...restProps } = this.props;
-    const prefixCls = getPrefixCls('breadcrumb', customizePrefixCls);
-    let link;
-    if ('href' in this.props) {
-      link = (
-        <a className={`${prefixCls}-link`} {...omit(restProps, ['overlay'])}>
-          {children}
-        </a>
-      );
-    } else {
-      link = (
-        <span className={`${prefixCls}-link`} {...omit(restProps, ['overlay'])}>
-          {children}
-        </span>
-      );
-    }
+      if (menu) {
+        const { items, ...menuProps } = menu || {};
+        mergeDropDownProps.menu = {
+          ...menuProps,
+          items: items?.map(({ key, title, label, path, ...itemProps }, index) => {
+            let mergedLabel: React.ReactNode = label ?? title;
 
-    // wrap to dropDown
-    link = this.renderBreadcrumbNode(link, prefixCls);
-    if (children) {
+            if (path) {
+              mergedLabel = <a href={`${href}${path}`}>{mergedLabel}</a>;
+            }
+
+            return {
+              ...itemProps,
+              key: key ?? index,
+              label: mergedLabel,
+            };
+          }),
+        };
+      }
+
       return (
-        <span>
-          {link}
-          {separator && separator !== '' && (
-            <span className={`${prefixCls}-separator`}>{separator}</span>
-          )}
-        </span>
-      );
-    }
-    return null;
-  };
-
-  /**
-   * if overlay is have
-   * Wrap a DropDown
-   */
-  renderBreadcrumbNode = (breadcrumbItem: React.ReactNode, prefixCls: string) => {
-    const { overlay } = this.props;
-    if (overlay) {
-      return (
-        <DropDown overlay={overlay} placement="bottomCenter">
+        <Dropdown placement="bottom" {...mergeDropDownProps}>
           <span className={`${prefixCls}-overlay-link`}>
             {breadcrumbItem}
-            <Icon type="down" />
+            {dropdownIcon}
           </span>
-        </DropDown>
+        </Dropdown>
       );
     }
     return breadcrumbItem;
   };
 
-  render() {
-    return <ConfigConsumer>{this.renderBreadcrumbItem}</ConfigConsumer>;
+  // wrap to dropDown
+  const link = renderBreadcrumbNode(children);
+
+  if (isNonNullable(link)) {
+    return (
+      <>
+        <li
+          className={clsx(`${prefixCls}-item`, mergedClassNames?.item)}
+          style={mergedStyles?.item}
+        >
+          {link}
+        </li>
+        {separator && <BreadcrumbSeparator>{separator}</BreadcrumbSeparator>}
+      </>
+    );
   }
-}
+  return null;
+};
+
+type CompoundedComponent = React.FC<BreadcrumbItemProps> & {
+  /** @internal */
+  __ANT_BREADCRUMB_ITEM: boolean;
+};
+
+const BreadcrumbItem: CompoundedComponent = (props) => {
+  const { prefixCls: customizePrefixCls, children, href, ...restProps } = props;
+  const { getPrefixCls } = React.useContext(ConfigContext);
+  const prefixCls = getPrefixCls('breadcrumb', customizePrefixCls);
+  return (
+    <InternalBreadcrumbItem {...restProps} prefixCls={prefixCls}>
+      {renderItem(prefixCls, restProps as ItemType, children, href)}
+    </InternalBreadcrumbItem>
+  );
+};
+
+BreadcrumbItem.__ANT_BREADCRUMB_ITEM = true;
+
+export default BreadcrumbItem;

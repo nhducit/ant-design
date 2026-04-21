@@ -1,9 +1,51 @@
 import * as React from 'react';
-import classNames from 'classnames';
-import Input, { InputProps } from './Input';
-import Icon from '../icon';
-import Button from '../button';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
+import SearchOutlined from '@ant-design/icons/SearchOutlined';
+import omit from '@rc-component/util/lib/omit';
+import pickAttrs from '@rc-component/util/lib/pickAttrs';
+import { composeRef } from '@rc-component/util/lib/ref';
+import { clsx } from 'clsx';
+
+import { useMergeSemantic } from '../_util/hooks';
+import type { SemanticClassNamesType, SemanticStylesType } from '../_util/hooks';
+import { cloneElement } from '../_util/reactNode';
+import Button from '../button/Button';
+import type { ButtonSemanticClassNames, ButtonSemanticStyles } from '../button/Button';
+import { useComponentConfig } from '../config-provider/context';
+import useSize from '../config-provider/hooks/useSize';
+import Compact, { useCompactItemContext } from '../space/Compact';
+import type { InputProps, InputRef } from './Input';
+import Input from './Input';
+import useStyle from './style/search';
+
+export type InputSearchSemanticName = keyof InputSearchSemanticClassNames &
+  keyof InputSearchSemanticStyles;
+
+export type InputSearchSemanticClassNames = {
+  root?: string;
+  input?: string;
+  prefix?: string;
+  suffix?: string;
+  count?: string;
+};
+
+export type InputSearchSemanticStyles = {
+  root?: React.CSSProperties;
+  input?: React.CSSProperties;
+  prefix?: React.CSSProperties;
+  suffix?: React.CSSProperties;
+  count?: React.CSSProperties;
+};
+
+export type InputSearchClassNamesType = SemanticClassNamesType<
+  SearchProps,
+  InputSearchSemanticClassNames
+> & {
+  button?: ButtonSemanticClassNames;
+};
+
+export type InputSearchStylesType = SemanticStylesType<SearchProps, InputSearchSemanticStyles> & {
+  button?: ButtonSemanticStyles;
+};
 
 export interface SearchProps extends InputProps {
   inputPrefixCls?: string;
@@ -13,194 +55,226 @@ export interface SearchProps extends InputProps {
       | React.ChangeEvent<HTMLInputElement>
       | React.MouseEvent<HTMLElement>
       | React.KeyboardEvent<HTMLInputElement>,
+    info?: {
+      source?: 'clear' | 'input';
+    },
   ) => void;
   enterButton?: React.ReactNode;
   loading?: boolean;
+  onPressEnter?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
+  classNames?: InputSearchClassNamesType;
+  styles?: InputSearchStylesType;
 }
 
-export default class Search extends React.Component<SearchProps, any> {
-  static defaultProps = {
-    enterButton: false,
+const Search = React.forwardRef<InputRef, SearchProps>((props, ref) => {
+  const {
+    prefixCls: customizePrefixCls,
+    inputPrefixCls: customizeInputPrefixCls,
+    className,
+    size: customizeSize,
+    style,
+    enterButton = false,
+    addonAfter,
+    loading,
+    disabled,
+    onSearch: customOnSearch,
+    onChange: customOnChange,
+    onCompositionStart,
+    onCompositionEnd,
+    variant,
+    onPressEnter: customOnPressEnter,
+    classNames,
+    styles,
+    hidden,
+    ...restProps
+  } = props;
+
+  const {
+    direction,
+    getPrefixCls,
+    classNames: contextClassNames,
+    styles: contextStyles,
+  } = useComponentConfig('inputSearch');
+
+  const mergedProps: SearchProps = {
+    ...props,
+    enterButton,
   };
 
-  private input: Input;
+  const [mergedClassNames, mergedStyles] = useMergeSemantic<
+    InputSearchClassNamesType,
+    InputSearchStylesType,
+    SearchProps
+  >(
+    [contextClassNames, classNames],
+    [contextStyles, styles],
+    { props: mergedProps },
+    {
+      button: {
+        _default: 'root',
+      },
+    },
+  );
 
-  saveInput = (node: Input) => {
-    this.input = node;
-  };
+  const composedRef = React.useRef<boolean>(false);
 
-  onChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { onChange, onSearch } = this.props;
-    if (e && e.target && e.type === 'click' && onSearch) {
-      onSearch((e as React.ChangeEvent<HTMLInputElement>).target.value, e);
+  const prefixCls = getPrefixCls('input-search', customizePrefixCls);
+  const inputPrefixCls = getPrefixCls('input', customizeInputPrefixCls);
+  const [hashId, cssVarCls] = useStyle(prefixCls);
+  const { compactSize } = useCompactItemContext(prefixCls, direction);
+
+  const size = useSize((ctx) => customizeSize ?? compactSize ?? ctx);
+
+  const inputRef = React.useRef<InputRef>(null);
+
+  const onChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e?.target && e.type === 'click' && customOnSearch) {
+      customOnSearch((e as React.ChangeEvent<HTMLInputElement>).target.value, e, {
+        source: 'clear',
+      });
     }
-    if (onChange) {
-      onChange(e);
+    customOnChange?.(e);
+  };
+
+  const onMouseDown: React.MouseEventHandler<HTMLElement> = (e) => {
+    if (document.activeElement === inputRef.current?.input) {
+      e.preventDefault();
     }
   };
 
-  onSearch = (e: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLInputElement>) => {
-    const { onSearch, loading, disabled } = this.props;
-    if (loading || disabled) {
+  const onSearch = (e: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLInputElement>) => {
+    if (customOnSearch) {
+      customOnSearch(inputRef.current?.input?.value!, e, {
+        source: 'input',
+      });
+    }
+  };
+
+  const onPressEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (composedRef.current || loading) {
       return;
     }
-    if (onSearch) {
-      onSearch(this.input.input.value, e);
-    }
-    this.input.focus();
+    customOnPressEnter?.(e);
+    onSearch(e);
   };
 
-  focus() {
-    this.input.focus();
-  }
+  const searchIcon = typeof enterButton === 'boolean' ? <SearchOutlined /> : null;
+  const btnPrefixCls = `${prefixCls}-btn`;
+  const btnClassName = clsx(btnPrefixCls, {
+    [`${btnPrefixCls}-${variant}`]: variant,
+  });
 
-  blur() {
-    this.input.blur();
-  }
-
-  renderLoading = (prefixCls: string) => {
-    const { enterButton, size } = this.props;
-
-    if (enterButton) {
-      return (
-        <Button className={`${prefixCls}-button`} type="primary" size={size} key="enterButton">
-          <Icon type="loading" />
-        </Button>
-      );
-    }
-    return <Icon className={`${prefixCls}-icon`} type="loading" key="loadingIcon" />;
-  };
-
-  renderSuffix = (prefixCls: string) => {
-    const { suffix, enterButton, loading } = this.props;
-
-    if (loading && !enterButton) {
-      return [suffix, this.renderLoading(prefixCls)];
-    }
-
-    if (enterButton) return suffix;
-
-    const icon = (
-      <Icon
-        className={`${prefixCls}-icon`}
-        type="search"
-        key="searchIcon"
-        onClick={this.onSearch}
-      />
-    );
-
-    if (suffix) {
-      return [
-        React.isValidElement(suffix)
-          ? React.cloneElement(suffix, {
-              key: 'suffix',
-            })
-          : null,
-        icon,
-      ];
-    }
-
-    return icon;
-  };
-
-  renderAddonAfter = (prefixCls: string) => {
-    const { enterButton, size, disabled, addonAfter, loading } = this.props;
-    const btnClassName = `${prefixCls}-button`;
-
-    if (loading && enterButton) {
-      return [this.renderLoading(prefixCls), addonAfter];
-    }
-
-    if (!enterButton) return addonAfter;
-
-    let button: React.ReactNode;
-    const enterButtonAsElement = enterButton as React.ReactElement<any>;
-    const isAntdButton =
-      enterButtonAsElement.type &&
-      (enterButtonAsElement.type as typeof Button).__ANT_BUTTON === true;
-    if (isAntdButton || enterButtonAsElement.type === 'button') {
-      button = React.cloneElement(enterButtonAsElement, {
-        onClick: this.onSearch,
-        key: 'enterButton',
-        ...(isAntdButton
-          ? {
-              className: btnClassName,
-              size,
-            }
-          : {}),
-      });
-    } else {
-      button = (
-        <Button
-          className={btnClassName}
-          type="primary"
-          size={size}
-          disabled={disabled}
-          key="enterButton"
-          onClick={this.onSearch}
-        >
-          {enterButton === true ? <Icon type="search" /> : enterButton}
-        </Button>
-      );
-    }
-
-    if (addonAfter) {
-      return [
-        button,
-        React.isValidElement(addonAfter)
-          ? React.cloneElement(addonAfter, {
-              key: 'addonAfter',
-            })
-          : null,
-      ];
-    }
-
-    return button;
-  };
-
-  renderSearch = ({ getPrefixCls }: ConfigConsumerProps) => {
-    const {
-      prefixCls: customizePrefixCls,
-      inputPrefixCls: customizeInputPrefixCls,
-      size,
-      enterButton,
-      className,
-      ...restProps
-    } = this.props;
-
-    delete (restProps as any).onSearch;
-    delete (restProps as any).loading;
-
-    const prefixCls = getPrefixCls('input-search', customizePrefixCls);
-    const inputPrefixCls = getPrefixCls('input', customizeInputPrefixCls);
-
-    let inputClassName;
-
-    if (enterButton) {
-      inputClassName = classNames(prefixCls, className, {
-        [`${prefixCls}-enter-button`]: !!enterButton,
-        [`${prefixCls}-${size}`]: !!size,
-      });
-    } else {
-      inputClassName = classNames(prefixCls, className);
-    }
-
-    return (
-      <Input
-        onPressEnter={this.onSearch}
-        {...restProps}
+  let button: React.ReactNode;
+  const enterButtonAsElement = (enterButton || {}) as React.ReactElement;
+  const isAntdButton =
+    enterButtonAsElement.type && (enterButtonAsElement.type as typeof Button).__ANT_BUTTON === true;
+  if (isAntdButton || enterButtonAsElement.type === 'button') {
+    button = cloneElement(enterButtonAsElement, {
+      onMouseDown,
+      onClick: (e: React.MouseEvent<HTMLButtonElement>) => {
+        (
+          enterButtonAsElement as React.ReactElement<{
+            onClick?: React.MouseEventHandler<HTMLButtonElement>;
+          }>
+        )?.props?.onClick?.(e);
+        onSearch(e);
+      },
+      key: 'enterButton',
+      ...(isAntdButton ? { className: btnClassName, size } : {}),
+    });
+  } else {
+    button = (
+      <Button
+        classNames={mergedClassNames.button}
+        styles={mergedStyles.button}
+        className={btnClassName}
+        color={enterButton ? 'primary' : 'default'}
         size={size}
-        prefixCls={inputPrefixCls}
-        addonAfter={this.renderAddonAfter(prefixCls)}
-        suffix={this.renderSuffix(prefixCls)}
-        onChange={this.onChange}
-        ref={this.saveInput}
-        className={inputClassName}
-      />
+        disabled={disabled}
+        key="enterButton"
+        onMouseDown={onMouseDown}
+        onClick={onSearch}
+        loading={loading}
+        icon={searchIcon}
+        variant={
+          variant === 'borderless' || variant === 'filled' || variant === 'underlined'
+            ? 'text'
+            : enterButton
+              ? 'solid'
+              : undefined
+        }
+      >
+        {enterButton}
+      </Button>
     );
+  }
+
+  if (addonAfter) {
+    button = [button, cloneElement(addonAfter, { key: 'addonAfter' })];
+  }
+
+  const mergedClassName = clsx(
+    prefixCls,
+    cssVarCls,
+    {
+      [`${prefixCls}-rtl`]: direction === 'rtl',
+      [`${prefixCls}-${size}`]: !!size,
+      [`${prefixCls}-with-button`]: !!enterButton,
+    },
+    className,
+    hashId,
+    mergedClassNames.root,
+  );
+
+  const handleOnCompositionStart: React.CompositionEventHandler<HTMLInputElement> = (e) => {
+    composedRef.current = true;
+    onCompositionStart?.(e);
   };
 
-  render() {
-    return <ConfigConsumer>{this.renderSearch}</ConfigConsumer>;
-  }
+  const handleOnCompositionEnd: React.CompositionEventHandler<HTMLInputElement> = (e) => {
+    composedRef.current = false;
+    onCompositionEnd?.(e);
+  };
+
+  // ========================== Render ==========================
+  // >>> Root Props
+  const rootProps = pickAttrs(restProps, {
+    data: true,
+  });
+
+  const inputProps: InputProps = omit(
+    {
+      ...restProps,
+      classNames: omit(mergedClassNames, ['button', 'root']),
+      styles: omit(mergedStyles, ['button', 'root']),
+      prefixCls: inputPrefixCls,
+      type: 'search',
+      size,
+      variant,
+      onPressEnter,
+      onCompositionStart: handleOnCompositionStart,
+      onCompositionEnd: handleOnCompositionEnd,
+      onChange,
+      disabled,
+    },
+    Object.keys(rootProps) as Array<keyof typeof rootProps>,
+  );
+
+  return (
+    <Compact
+      className={mergedClassName}
+      style={{ ...style, ...mergedStyles.root }}
+      {...rootProps}
+      hidden={hidden}
+    >
+      <Input ref={composeRef<InputRef>(inputRef, ref)} {...inputProps} />
+      {button}
+    </Compact>
+  );
+});
+
+if (process.env.NODE_ENV !== 'production') {
+  Search.displayName = 'Search';
 }
+
+export default Search;

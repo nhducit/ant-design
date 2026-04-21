@@ -1,19 +1,69 @@
-import * as React from 'react';
-import * as PropTypes from 'prop-types';
-import classNames from 'classnames';
-import { polyfill } from 'react-lifecycles-compat';
-import List, { TransferListProps } from './list';
-import Operation from './operation';
-import Search from './search';
-import warning from '../_util/warning';
-import LocaleReceiver from '../locale-provider/LocaleReceiver';
-import defaultLocale from '../locale/default';
-import { ConfigConsumer, ConfigConsumerProps, RenderEmptyHandler } from '../config-provider';
-import { TransferListBodyProps } from './renderListBody';
+import type { ChangeEvent, CSSProperties } from 'react';
+import React, { useCallback, useContext } from 'react';
+import { clsx } from 'clsx';
 
-export { TransferListProps } from './list';
-export { TransferOperationProps } from './operation';
-export { TransferSearchProps } from './search';
+import { useMergeSemantic, useMultipleSelect } from '../_util/hooks';
+import type { PrevSelectedIndex, SemanticClassNamesType, SemanticStylesType } from '../_util/hooks';
+import type { InputStatus } from '../_util/statusUtils';
+import { getMergedStatus, getStatusClassNames } from '../_util/statusUtils';
+import { groupDisabledKeysMap, groupKeysMap } from '../_util/transKeys';
+import { devUseWarning } from '../_util/warning';
+import { useComponentConfig } from '../config-provider/context';
+import DefaultRenderEmpty from '../config-provider/defaultRenderEmpty';
+import DisabledContext from '../config-provider/DisabledContext';
+import type { FormItemStatusContextProps } from '../form/context';
+import { FormItemInputContext } from '../form/context';
+import { useLocale } from '../locale';
+import defaultLocale from '../locale/en_US';
+import Actions from './Actions';
+import useData from './hooks/useData';
+import useSelection from './hooks/useSelection';
+import type { PaginationType, TransferKey } from './interface';
+import Search from './search';
+import type { TransferCustomListBodyProps, TransferListProps } from './Section';
+import Section from './Section';
+import useStyle from './style';
+
+export type { TransferOperationProps } from './Actions';
+export type { TransferSearchProps } from './search';
+export type { TransferListProps } from './Section';
+
+export type TransferSemanticName = keyof TransferSemanticClassNames & keyof TransferSemanticStyles;
+
+export type TransferSemanticClassNames = {
+  root?: string;
+  section?: string;
+  header?: string;
+  title?: string;
+  body?: string;
+  list?: string;
+  item?: string;
+  itemIcon?: string;
+  itemContent?: string;
+  footer?: string;
+  actions?: string;
+};
+
+export type TransferSemanticStyles = {
+  root?: React.CSSProperties;
+  section?: React.CSSProperties;
+  header?: React.CSSProperties;
+  title?: React.CSSProperties;
+  body?: React.CSSProperties;
+  list?: React.CSSProperties;
+  item?: React.CSSProperties;
+  itemIcon?: React.CSSProperties;
+  itemContent?: React.CSSProperties;
+  footer?: React.CSSProperties;
+  actions?: React.CSSProperties;
+};
+
+export type TransferClassNamesType = SemanticClassNamesType<
+  TransferProps,
+  TransferSemanticClassNames
+>;
+
+export type TransferStylesType = SemanticStylesType<TransferProps, TransferSemanticStyles>;
 
 export type TransferDirection = 'left' | 'right';
 
@@ -24,467 +74,543 @@ export interface RenderResultObject {
 
 export type RenderResult = React.ReactElement | RenderResultObject | string | null;
 
-type TransferRender = (item: TransferItem) => RenderResult;
-
 export interface TransferItem {
-  key: string;
-  title: string;
+  key?: TransferKey;
+  title?: string;
   description?: string;
   disabled?: boolean;
   [name: string]: any;
 }
 
-export interface TransferProps {
-  prefixCls?: string;
-  className?: string;
-  disabled?: boolean;
-  dataSource: TransferItem[];
-  targetKeys?: string[];
-  selectedKeys?: string[];
-  render?: TransferRender;
-  onChange?: (targetKeys: string[], direction: string, moveKeys: string[]) => void;
-  onSelectChange?: (sourceSelectedKeys: string[], targetSelectedKeys: string[]) => void;
-  style?: React.CSSProperties;
-  listStyle?: React.CSSProperties;
-  operationStyle?: React.CSSProperties;
-  titles?: string[];
-  operations?: string[];
-  showSearch?: boolean;
-  filterOption?: (inputValue: string, item: TransferItem) => boolean;
-  searchPlaceholder?: string;
-  notFoundContent?: React.ReactNode;
-  locale?: {};
-  footer?: (props: TransferListProps) => React.ReactNode;
-  body?: (props: TransferListProps) => React.ReactNode;
-  rowKey?: (record: TransferItem) => string;
-  onSearchChange?: (direction: TransferDirection, e: React.ChangeEvent<HTMLInputElement>) => void;
-  onSearch?: (direction: TransferDirection, value: string) => void;
-  lazy?: {} | boolean;
-  onScroll?: (direction: TransferDirection, e: React.SyntheticEvent<HTMLDivElement>) => void;
-  children?: (props: TransferListBodyProps) => React.ReactNode;
-  showSelectAll?: boolean;
+export type KeyWise<T> = T & { key: TransferKey };
+
+export type KeyWiseTransferItem = KeyWise<TransferItem>;
+
+type TransferRender<RecordType> = (item: RecordType) => RenderResult;
+
+export interface ListStyle {
+  direction: TransferDirection;
 }
 
+export type SelectAllLabel =
+  | React.ReactNode
+  | ((info: { selectedCount: number; totalCount: number }) => React.ReactNode);
+
 export interface TransferLocale {
-  titles: string[];
-  notFoundContent: string;
+  titles?: React.ReactNode[];
+  notFoundContent?: React.ReactNode | React.ReactNode[];
   searchPlaceholder: string;
   itemUnit: string;
   itemsUnit: string;
+  remove?: string;
+  selectAll?: string;
+  deselectAll?: string;
+  selectCurrent?: string;
+  selectInvert?: string;
+  removeAll?: string;
+  removeCurrent?: string;
 }
 
-class Transfer extends React.Component<TransferProps, any> {
-  // For high-level customized Transfer @dqaria
-  static List = List;
+export interface TransferSearchOption {
+  placeholder?: string;
+  defaultValue?: string;
+}
 
-  static Operation = Operation;
+export interface TransferProps<RecordType = any> {
+  prefixCls?: string;
+  className?: string;
+  rootClassName?: string;
+  style?: React.CSSProperties;
+  /** @deprecated Please use `styles.section` instead. */
+  listStyle?: ((style: ListStyle) => CSSProperties) | CSSProperties;
+  /** @deprecated Please use `styles.actions` instead. */
+  operationStyle?: CSSProperties;
+  classNames?: TransferClassNamesType;
+  styles?: TransferStylesType;
 
-  static Search = Search;
+  disabled?: boolean;
+  dataSource?: RecordType[];
+  targetKeys?: TransferKey[];
+  selectedKeys?: TransferKey[];
+  render?: TransferRender<RecordType>;
+  onChange?: (
+    targetKeys: TransferKey[],
+    direction: TransferDirection,
+    moveKeys: TransferKey[],
+  ) => void;
+  onSelectChange?: (sourceSelectedKeys: TransferKey[], targetSelectedKeys: TransferKey[]) => void;
 
-  static defaultProps = {
-    dataSource: [],
-    locale: {},
-    showSearch: false,
+  titles?: React.ReactNode[];
+  /** @deprecated Please use `actions` instead. */
+  operations?: string[];
+  actions?: React.ReactNode[];
+  showSearch?: boolean | TransferSearchOption;
+  filterOption?: (inputValue: string, item: RecordType, direction: TransferDirection) => boolean;
+  locale?: Partial<TransferLocale>;
+  footer?: (
+    props: TransferListProps<RecordType>,
+    info?: { direction: TransferDirection },
+  ) => React.ReactNode;
+  rowKey?: (record: RecordType) => TransferKey;
+  onSearch?: (direction: TransferDirection, value: string) => void;
+  onScroll?: (direction: TransferDirection, e: React.SyntheticEvent<HTMLUListElement>) => void;
+  children?: (props: TransferCustomListBodyProps<RecordType>) => React.ReactNode;
+  showSelectAll?: boolean;
+  selectAllLabels?: SelectAllLabel[];
+  oneWay?: boolean;
+  pagination?: PaginationType;
+  status?: InputStatus;
+  selectionsIcon?: React.ReactNode;
+}
+
+const Transfer = <RecordType extends TransferItem = TransferItem>(
+  props: TransferProps<RecordType>,
+) => {
+  const {
+    prefixCls: customizePrefixCls,
+    className,
+    rootClassName,
+    classNames,
+    styles,
+    style,
+    listStyle,
+    operationStyle,
+
+    operations,
+    actions,
+
+    dataSource,
+    targetKeys = [],
+    selectedKeys,
+    selectAllLabels = [],
+    locale = {},
+    titles,
+    disabled,
+    showSearch = false,
+
+    showSelectAll,
+    oneWay,
+    pagination,
+    status: customStatus,
+    selectionsIcon,
+    filterOption,
+    render,
+    footer,
+    children,
+    rowKey,
+    onScroll,
+    onChange,
+    onSearch,
+    onSelectChange,
+  } = props;
+
+  const {
+    getPrefixCls,
+    renderEmpty,
+    direction: dir,
+    className: contextClassName,
+    style: contextStyle,
+    classNames: contextClassNames,
+    styles: contextStyles,
+    selectionsIcon: contextSelectionsIcon,
+  } = useComponentConfig('transfer');
+
+  const contextDisabled = useContext(DisabledContext);
+  const mergedDisabled = disabled ?? contextDisabled;
+
+  // =========== Merged Props for Semantic ==========
+  const mergedProps: TransferProps<RecordType> = {
+    ...props,
+    disabled: mergedDisabled,
   };
 
-  static propTypes = {
-    prefixCls: PropTypes.string,
-    disabled: PropTypes.bool,
-    dataSource: PropTypes.array as PropTypes.Validator<TransferItem[]>,
-    render: PropTypes.func,
-    targetKeys: PropTypes.array,
-    onChange: PropTypes.func,
-    height: PropTypes.number,
-    style: PropTypes.object,
-    listStyle: PropTypes.object,
-    operationStyle: PropTypes.object,
-    className: PropTypes.string,
-    titles: PropTypes.array,
-    operations: PropTypes.array,
-    showSearch: PropTypes.bool,
-    filterOption: PropTypes.func,
-    searchPlaceholder: PropTypes.string,
-    notFoundContent: PropTypes.node,
-    locale: PropTypes.object,
-    body: PropTypes.func,
-    footer: PropTypes.func,
-    rowKey: PropTypes.func,
-    lazy: PropTypes.oneOfType([PropTypes.object, PropTypes.bool]),
+  const prefixCls = getPrefixCls('transfer', customizePrefixCls);
+
+  const [hashId, cssVarCls] = useStyle(prefixCls);
+
+  const mergedActions = actions || operations || [];
+  const isRtl = dir === 'rtl';
+
+  // Fill record with `key`
+  const [mergedDataSource, leftDataSource, rightDataSource] = useData(
+    dataSource,
+    rowKey,
+    targetKeys,
+  );
+
+  // Get direction selected keys
+  const [
+    // Keys
+    sourceSelectedKeys,
+    targetSelectedKeys,
+    // Setters
+    setSourceSelectedKeys,
+    setTargetSelectedKeys,
+  ] = useSelection(leftDataSource as any, rightDataSource as any, selectedKeys);
+
+  const [leftMultipleSelect, updateLeftPrevSelectedIndex] = useMultipleSelect<
+    KeyWise<RecordType>,
+    TransferKey
+  >((item) => item.key);
+
+  const [rightMultipleSelect, updateRightPrevSelectedIndex] = useMultipleSelect<
+    KeyWise<RecordType>,
+    TransferKey
+  >((item) => item.key);
+
+  const setStateKeys = useCallback(
+    (
+      direction: TransferDirection,
+      keys: TransferKey[] | ((prevKeys: TransferKey[]) => TransferKey[]),
+    ) => {
+      if (direction === 'left') {
+        const nextKeys = typeof keys === 'function' ? keys(sourceSelectedKeys || []) : keys;
+        setSourceSelectedKeys(nextKeys);
+      } else {
+        const nextKeys = typeof keys === 'function' ? keys(targetSelectedKeys || []) : keys;
+        setTargetSelectedKeys(nextKeys);
+      }
+    },
+    [sourceSelectedKeys, targetSelectedKeys],
+  );
+
+  const setPrevSelectedIndex = (direction: TransferDirection, value: PrevSelectedIndex) => {
+    const isLeftDirection = direction === 'left';
+    const updatePrevSelectedIndex = isLeftDirection
+      ? updateLeftPrevSelectedIndex
+      : updateRightPrevSelectedIndex;
+    updatePrevSelectedIndex(value);
   };
 
-  static getDerivedStateFromProps(nextProps: TransferProps) {
-    if (nextProps.selectedKeys) {
-      const targetKeys = nextProps.targetKeys || [];
-      return {
-        sourceSelectedKeys: nextProps.selectedKeys.filter(key => !targetKeys.includes(key)),
-        targetSelectedKeys: nextProps.selectedKeys.filter(key => targetKeys.includes(key)),
-      };
-    }
-    return null;
-  }
+  const handleSelectChange = useCallback(
+    (direction: TransferDirection, holder: TransferKey[]) => {
+      if (direction === 'left') {
+        onSelectChange?.(holder, targetSelectedKeys);
+      } else {
+        onSelectChange?.(sourceSelectedKeys, holder);
+      }
+    },
+    [sourceSelectedKeys, targetSelectedKeys],
+  );
 
-  separatedDataSource: {
-    leftDataSource: TransferItem[];
-    rightDataSource: TransferItem[];
-  } | null = null;
+  const getTitles = (transferLocale: TransferLocale): React.ReactNode[] =>
+    titles ?? transferLocale.titles ?? [];
 
-  constructor(props: TransferProps) {
-    super(props);
-
-    warning(
-      !('notFoundContent' in props || 'searchPlaceholder' in props),
-      'Transfer',
-      '`notFoundContent` and `searchPlaceholder` will be removed, ' +
-        'please use `locale` instead.',
-    );
-
-    warning(
-      !('body' in props),
-      'Transfer',
-      '`body` is internal usage and will bre removed, please use `children` instead.',
-    );
-
-    const { selectedKeys = [], targetKeys = [] } = props;
-    this.state = {
-      sourceSelectedKeys: selectedKeys.filter(key => targetKeys.indexOf(key) === -1),
-      targetSelectedKeys: selectedKeys.filter(key => targetKeys.indexOf(key) > -1),
-    };
-  }
-
-  // eslint-disable-next-line
-  getSelectedKeysName(direction: TransferDirection) {
-    return direction === 'left' ? 'sourceSelectedKeys' : 'targetSelectedKeys';
-  }
-
-  getTitles(transferLocale: TransferLocale): string[] {
-    const { props } = this;
-    if (props.titles) {
-      return props.titles;
-    }
-    return transferLocale.titles;
-  }
-
-  getLocale = (transferLocale: TransferLocale, renderEmpty: RenderEmptyHandler) => {
-    // Keep old locale props still working.
-    const oldLocale: { notFoundContent?: any; searchPlaceholder?: string } = {
-      notFoundContent: renderEmpty('Transfer'),
-    };
-    if ('notFoundContent' in this.props) {
-      oldLocale.notFoundContent = this.props.notFoundContent;
-    }
-    if ('searchPlaceholder' in this.props) {
-      oldLocale.searchPlaceholder = this.props.searchPlaceholder;
-    }
-
-    return { ...transferLocale, ...oldLocale, ...this.props.locale };
+  const handleLeftScroll = (e: React.SyntheticEvent<HTMLUListElement>) => {
+    onScroll?.('left', e);
   };
 
-  moveTo = (direction: TransferDirection) => {
-    const { targetKeys = [], dataSource = [], onChange } = this.props;
-    const { sourceSelectedKeys, targetSelectedKeys } = this.state;
+  const handleRightScroll = (e: React.SyntheticEvent<HTMLUListElement>) => {
+    onScroll?.('right', e);
+  };
+
+  const moveTo = (direction: TransferDirection) => {
     const moveKeys = direction === 'right' ? sourceSelectedKeys : targetSelectedKeys;
+    const dataSourceDisabledKeysMap = groupDisabledKeysMap(mergedDataSource);
     // filter the disabled options
-    const newMoveKeys = moveKeys.filter(
-      (key: string) => !dataSource.some(data => !!(key === data.key && data.disabled)),
-    );
+    const newMoveKeys = moveKeys.filter((key) => !dataSourceDisabledKeysMap.has(key));
+    const newMoveKeysMap = groupKeysMap(newMoveKeys);
     // move items to target box
     const newTargetKeys =
       direction === 'right'
         ? newMoveKeys.concat(targetKeys)
-        : targetKeys.filter(targetKey => newMoveKeys.indexOf(targetKey) === -1);
+        : targetKeys.filter((targetKey) => !newMoveKeysMap.has(targetKey));
 
     // empty checked keys
     const oppositeDirection = direction === 'right' ? 'left' : 'right';
-    this.setState({
-      [this.getSelectedKeysName(oppositeDirection)]: [],
-    });
-    this.handleSelectChange(oppositeDirection, []);
-
-    if (onChange) {
-      onChange(newTargetKeys, direction, newMoveKeys);
-    }
+    setStateKeys(oppositeDirection, []);
+    handleSelectChange(oppositeDirection, []);
+    onChange?.(newTargetKeys, direction, newMoveKeys);
   };
 
-  moveToLeft = () => this.moveTo('left');
-
-  moveToRight = () => this.moveTo('right');
-
-  onItemSelectAll = (direction: TransferDirection, selectedKeys: string[], checkAll: boolean) => {
-    const originalSelectedKeys = this.state[this.getSelectedKeysName(direction)] || [];
-
-    let mergedCheckedKeys = [];
-    if (checkAll) {
-      // Merge current keys with origin key
-      mergedCheckedKeys = Array.from(new Set([...originalSelectedKeys, ...selectedKeys]));
-    } else {
-      // Remove current keys from origin keys
-      mergedCheckedKeys = originalSelectedKeys.filter(
-        (key: string) => selectedKeys.indexOf(key) === -1,
-      );
-    }
-
-    this.handleSelectChange(direction, mergedCheckedKeys);
-
-    if (!this.props.selectedKeys) {
-      this.setState({
-        [this.getSelectedKeysName(direction)]: mergedCheckedKeys,
-      });
-    }
+  const moveToLeft = () => {
+    moveTo('left');
+    setPrevSelectedIndex('left', null);
   };
 
-  handleSelectAll = (
+  const moveToRight = () => {
+    moveTo('right');
+    setPrevSelectedIndex('right', null);
+  };
+
+  const onItemSelectAll = (
     direction: TransferDirection,
-    filteredDataSource: TransferItem[],
-    checkAll: boolean,
+    keys: TransferKey[],
+    checkAll: boolean | 'replace',
   ) => {
-    warning(
-      false,
-      'Transfer',
-      '`handleSelectAll` will be removed, please use `onSelectAll` instead.',
-    );
-    this.onItemSelectAll(direction, filteredDataSource.map(({ key }) => key), !checkAll);
+    setStateKeys(direction, (prevKeys) => {
+      let mergedCheckedKeys: TransferKey[] = [];
+      if (checkAll === 'replace') {
+        mergedCheckedKeys = keys;
+      } else if (checkAll) {
+        // Merge current keys with origin key
+        mergedCheckedKeys = Array.from(new Set<TransferKey>([...prevKeys, ...keys]));
+      } else {
+        const selectedKeysMap = groupKeysMap(keys);
+        // Remove current keys from origin keys
+        mergedCheckedKeys = prevKeys.filter((key) => !selectedKeysMap.has(key));
+      }
+      handleSelectChange(direction, mergedCheckedKeys);
+      return mergedCheckedKeys;
+    });
+    setPrevSelectedIndex(direction, null);
   };
 
-  // [Legacy] Old prop `body` pass origin check as arg. It's confusing.
-  // TODO: Remove this in next version.
-  handleLeftSelectAll = (filteredDataSource: TransferItem[], checkAll: boolean) =>
-    this.handleSelectAll('left', filteredDataSource, !checkAll);
+  const onLeftItemSelectAll: TransferListProps<KeyWise<RecordType>>['onItemSelectAll'] = (
+    keys,
+    checkAll,
+  ) => onItemSelectAll('left', keys, checkAll);
 
-  handleRightSelectAll = (filteredDataSource: TransferItem[], checkAll: boolean) =>
-    this.handleSelectAll('right', filteredDataSource, !checkAll);
+  const onRightItemSelectAll: TransferListProps<KeyWise<RecordType>>['onItemSelectAll'] = (
+    keys,
+    checkAll,
+  ) => onItemSelectAll('right', keys, checkAll);
 
-  onLeftItemSelectAll = (selectedKeys: string[], checkAll: boolean) =>
-    this.onItemSelectAll('left', selectedKeys, checkAll);
+  const leftFilter = (e: ChangeEvent<HTMLInputElement>) => onSearch?.('left', e.target.value);
 
-  onRightItemSelectAll = (selectedKeys: string[], checkAll: boolean) =>
-    this.onItemSelectAll('right', selectedKeys, checkAll);
+  const rightFilter = (e: ChangeEvent<HTMLInputElement>) => onSearch?.('right', e.target.value);
 
-  handleFilter = (direction: TransferDirection, e: React.ChangeEvent<HTMLInputElement>) => {
-    const { onSearchChange, onSearch } = this.props;
-    const { value } = e.target;
-    if (onSearchChange) {
-      warning(false, 'Transfer', '`onSearchChange` is deprecated. Please use `onSearch` instead.');
-      onSearchChange(direction, e);
-    }
-    if (onSearch) {
-      onSearch(direction, value);
-    }
-  };
+  const handleLeftClear = () => onSearch?.('left', '');
 
-  handleLeftFilter = (e: React.ChangeEvent<HTMLInputElement>) => this.handleFilter('left', e);
+  const handleRightClear = () => onSearch?.('right', '');
 
-  handleRightFilter = (e: React.ChangeEvent<HTMLInputElement>) => this.handleFilter('right', e);
-
-  handleClear = (direction: TransferDirection) => {
-    const { onSearch } = this.props;
-    if (onSearch) {
-      onSearch(direction, '');
-    }
-  };
-
-  handleLeftClear = () => this.handleClear('left');
-
-  handleRightClear = () => this.handleClear('right');
-
-  onItemSelect = (direction: TransferDirection, selectedKey: string, checked: boolean) => {
-    const { sourceSelectedKeys, targetSelectedKeys } = this.state;
-    const holder = direction === 'left' ? [...sourceSelectedKeys] : [...targetSelectedKeys];
-    const index = holder.indexOf(selectedKey);
-    if (index > -1) {
-      holder.splice(index, 1);
+  const handleSingleSelect = (
+    direction: TransferDirection,
+    holder: Set<TransferKey>,
+    selectedKey: TransferKey,
+    checked: boolean,
+    currentSelectedIndex: number,
+  ) => {
+    const isSelected = holder.has(selectedKey);
+    if (isSelected) {
+      holder.delete(selectedKey);
+      setPrevSelectedIndex(direction, null);
     }
     if (checked) {
-      holder.push(selectedKey);
-    }
-    this.handleSelectChange(direction, holder);
-
-    if (!this.props.selectedKeys) {
-      this.setState({
-        [this.getSelectedKeysName(direction)]: holder,
-      });
+      holder.add(selectedKey);
+      setPrevSelectedIndex(direction, currentSelectedIndex);
     }
   };
 
-  handleSelect = (direction: TransferDirection, selectedItem: TransferItem, checked: boolean) => {
-    warning(false, 'Transfer', '`handleSelect` will be removed, please use `onSelect` instead.');
-    this.onItemSelect(direction, selectedItem.key, checked);
+  const handleMultipleSelect = (
+    direction: TransferDirection,
+    data: KeyWise<RecordType>[],
+    holder: Set<TransferKey>,
+    currentSelectedIndex: number,
+  ) => {
+    const isLeftDirection = direction === 'left';
+    const multipleSelect = isLeftDirection ? leftMultipleSelect : rightMultipleSelect;
+    multipleSelect(currentSelectedIndex, data, holder);
   };
 
-  handleLeftSelect = (selectedItem: TransferItem, checked: boolean) =>
-    this.handleSelect('left', selectedItem, checked);
-
-  handleRightSelect = (selectedItem: TransferItem, checked: boolean) =>
-    this.handleSelect('right', selectedItem, checked);
-
-  onLeftItemSelect = (selectedKey: string, checked: boolean) =>
-    this.onItemSelect('left', selectedKey, checked);
-
-  onRightItemSelect = (selectedKey: string, checked: boolean) =>
-    this.onItemSelect('right', selectedKey, checked);
-
-  handleScroll = (direction: TransferDirection, e: React.SyntheticEvent<HTMLDivElement>) => {
-    const { onScroll } = this.props;
-    if (onScroll) {
-      onScroll(direction, e);
-    }
-  };
-
-  handleLeftScroll = (e: React.SyntheticEvent<HTMLDivElement>) => this.handleScroll('left', e);
-
-  handleRightScroll = (e: React.SyntheticEvent<HTMLDivElement>) => this.handleScroll('right', e);
-
-  handleSelectChange(direction: TransferDirection, holder: string[]) {
-    const { sourceSelectedKeys, targetSelectedKeys } = this.state;
-    const { onSelectChange } = this.props;
-    if (!onSelectChange) {
-      return;
-    }
-
-    if (direction === 'left') {
-      onSelectChange(holder, targetSelectedKeys);
+  const onItemSelect = (
+    direction: TransferDirection,
+    selectedKey: TransferKey,
+    checked: boolean,
+    multiple?: boolean,
+  ) => {
+    const isLeftDirection = direction === 'left';
+    const holder = isLeftDirection ? sourceSelectedKeys : targetSelectedKeys;
+    const holderSet = new Set(holder);
+    const data: KeyWise<RecordType>[] = (isLeftDirection ? leftDataSource : rightDataSource).filter(
+      (item): item is KeyWise<RecordType> => !item.disabled,
+    );
+    const currentSelectedIndex = data.findIndex((item) => item.key === selectedKey);
+    // multiple select by hold down the shift key
+    if (multiple && holder.length > 0) {
+      handleMultipleSelect(direction, data, holderSet, currentSelectedIndex);
     } else {
-      onSelectChange(sourceSelectedKeys, holder);
+      handleSingleSelect(direction, holderSet, selectedKey, checked, currentSelectedIndex);
     }
-  }
+    const holderArr = Array.from(holderSet);
+    handleSelectChange(direction, holderArr);
+    if (!props.selectedKeys) {
+      setStateKeys(direction, holderArr);
+    }
+  };
 
-  separateDataSource() {
-    const { dataSource, rowKey, targetKeys = [] } = this.props;
+  const onLeftItemSelect: TransferListProps<KeyWise<RecordType>>['onItemSelect'] = (
+    selectedKey,
+    checked,
+    e,
+  ) => {
+    onItemSelect('left', selectedKey, checked, e?.shiftKey);
+  };
 
-    const leftDataSource: TransferItem[] = [];
-    const rightDataSource: TransferItem[] = new Array(targetKeys.length);
-    dataSource.forEach(record => {
-      if (rowKey) {
-        record.key = rowKey(record);
-      }
+  const onRightItemSelect: TransferListProps<KeyWise<RecordType>>['onItemSelect'] = (
+    selectedKey,
+    checked,
+    e,
+  ) => onItemSelect('right', selectedKey, checked, e?.shiftKey);
 
-      // rightDataSource should be ordered by targetKeys
-      // leftDataSource should be ordered by dataSource
-      const indexOfKey = targetKeys.indexOf(record.key);
-      if (indexOfKey !== -1) {
-        rightDataSource[indexOfKey] = record;
-      } else {
-        leftDataSource.push(record);
-      }
-    });
+  const onRightItemRemove = (keys: TransferKey[]) => {
+    setStateKeys('right', []);
+    onChange?.(
+      targetKeys.filter((key) => !keys.includes(key)),
+      'left',
+      [...keys],
+    );
+  };
 
-    return {
-      leftDataSource,
-      rightDataSource,
-    };
-  }
+  const handleListStyle = (direction: TransferDirection): CSSProperties => {
+    if (typeof listStyle === 'function') {
+      return listStyle({ direction });
+    }
+    return listStyle || {};
+  };
 
-  renderTransfer = (transferLocale: TransferLocale) => (
-    <ConfigConsumer>
-      {({ getPrefixCls, renderEmpty }: ConfigConsumerProps) => {
-        const {
-          prefixCls: customizePrefixCls,
-          className,
-          disabled,
-          operations = [],
-          showSearch,
-          body,
-          footer,
-          style,
-          listStyle,
-          operationStyle,
-          filterOption,
-          render,
-          lazy,
-          children,
-          showSelectAll,
-        } = this.props;
-        const prefixCls = getPrefixCls('transfer', customizePrefixCls);
-        const locale = this.getLocale(transferLocale, renderEmpty);
-        const { sourceSelectedKeys, targetSelectedKeys } = this.state;
+  const formItemContext = useContext<FormItemStatusContextProps>(FormItemInputContext);
 
-        const { leftDataSource, rightDataSource } = this.separateDataSource();
-        const leftActive = targetSelectedKeys.length > 0;
-        const rightActive = sourceSelectedKeys.length > 0;
+  const { hasFeedback, status } = formItemContext;
 
-        const cls = classNames(className, prefixCls, {
-          [`${prefixCls}-disabled`]: disabled,
-          [`${prefixCls}-customize-list`]: !!children,
-        });
+  const getLocale = (transferLocale: TransferLocale) => ({
+    ...transferLocale,
+    notFoundContent: renderEmpty?.('Transfer') || <DefaultRenderEmpty componentName="Transfer" />,
+    ...locale,
+  });
 
-        const titles = this.getTitles(locale);
-        return (
-          <div className={cls} style={style}>
-            <List
-              prefixCls={`${prefixCls}-list`}
-              titleText={titles[0]}
-              dataSource={leftDataSource}
-              filterOption={filterOption}
-              style={listStyle}
-              checkedKeys={sourceSelectedKeys}
-              handleFilter={this.handleLeftFilter}
-              handleClear={this.handleLeftClear}
-              handleSelect={this.handleLeftSelect}
-              handleSelectAll={this.handleLeftSelectAll}
-              onItemSelect={this.onLeftItemSelect}
-              onItemSelectAll={this.onLeftItemSelectAll}
-              render={render}
-              showSearch={showSearch}
-              body={body}
-              renderList={children}
-              footer={footer}
-              lazy={lazy}
-              onScroll={this.handleLeftScroll}
-              disabled={disabled}
-              direction="left"
-              showSelectAll={showSelectAll}
-              {...locale}
-            />
-            <Operation
-              className={`${prefixCls}-operation`}
-              rightActive={rightActive}
-              rightArrowText={operations[0]}
-              moveToRight={this.moveToRight}
-              leftActive={leftActive}
-              leftArrowText={operations[1]}
-              moveToLeft={this.moveToLeft}
-              style={operationStyle}
-              disabled={disabled}
-            />
-            <List
-              prefixCls={`${prefixCls}-list`}
-              titleText={titles[1]}
-              dataSource={rightDataSource}
-              filterOption={filterOption}
-              style={listStyle}
-              checkedKeys={targetSelectedKeys}
-              handleFilter={this.handleRightFilter}
-              handleClear={this.handleRightClear}
-              handleSelect={this.handleRightSelect}
-              handleSelectAll={this.handleRightSelectAll}
-              onItemSelect={this.onRightItemSelect}
-              onItemSelectAll={this.onRightItemSelectAll}
-              render={render}
-              showSearch={showSearch}
-              body={body}
-              renderList={children}
-              footer={footer}
-              lazy={lazy}
-              onScroll={this.handleRightScroll}
-              disabled={disabled}
-              direction="right"
-              showSelectAll={showSelectAll}
-              {...locale}
-            />
-          </div>
-        );
-      }}
-    </ConfigConsumer>
+  const mergedStatus = getMergedStatus(status, customStatus);
+  const mergedPagination = !children && pagination;
+
+  const leftActive =
+    rightDataSource.filter((d) => targetSelectedKeys.includes(d.key as TransferKey) && !d.disabled)
+      .length > 0;
+
+  const rightActive =
+    leftDataSource.filter((d) => sourceSelectedKeys.includes(d.key as TransferKey) && !d.disabled)
+      .length > 0;
+
+  // ====================== Styles ======================
+  const [mergedClassNames, mergedStyles] = useMergeSemantic<
+    TransferClassNamesType,
+    TransferStylesType,
+    TransferProps<RecordType>
+  >([contextClassNames, classNames], [contextStyles, styles], {
+    props: mergedProps,
+  });
+
+  const cls = clsx(
+    prefixCls,
+    {
+      [`${prefixCls}-disabled`]: mergedDisabled,
+      [`${prefixCls}-customize-list`]: !!children,
+      [`${prefixCls}-rtl`]: isRtl,
+    },
+    getStatusClassNames(prefixCls, mergedStatus, hasFeedback),
+    contextClassName,
+    className,
+    rootClassName,
+    hashId,
+    cssVarCls,
+    mergedClassNames.root,
   );
 
-  render() {
-    return (
-      <LocaleReceiver componentName="Transfer" defaultLocale={defaultLocale.Transfer}>
-        {this.renderTransfer}
-      </LocaleReceiver>
-    );
+  // ====================== Locale ======================
+  const [contextLocale] = useLocale('Transfer', defaultLocale.Transfer);
+
+  const listLocale = getLocale(contextLocale!);
+
+  const [leftTitle, rightTitle] = getTitles(listLocale);
+
+  const mergedSelectionsIcon = selectionsIcon ?? contextSelectionsIcon;
+
+  // ===================== Warning ======================
+  if (process.env.NODE_ENV !== 'production') {
+    const warning = devUseWarning('Transfer');
+
+    warning(!pagination || !children, 'usage', '`pagination` not support customize render list.');
+
+    [
+      ['listStyle', 'styles.section'],
+      ['operationStyle', 'styles.actions'],
+      ['operations', 'actions'],
+    ].forEach(([deprecatedName, newName]) => {
+      warning.deprecated(!(deprecatedName in props), deprecatedName, newName);
+    });
   }
+
+  // ====================== Render ======================
+  return (
+    <div className={cls} style={{ ...contextStyle, ...mergedStyles.root, ...style }}>
+      <Section<KeyWise<RecordType>>
+        prefixCls={prefixCls}
+        style={handleListStyle('left')}
+        classNames={mergedClassNames}
+        styles={mergedStyles}
+        titleText={leftTitle}
+        dataSource={leftDataSource as any}
+        filterOption={filterOption}
+        checkedKeys={sourceSelectedKeys}
+        handleFilter={leftFilter}
+        handleClear={handleLeftClear}
+        onItemSelect={onLeftItemSelect}
+        onItemSelectAll={onLeftItemSelectAll}
+        render={render}
+        showSearch={showSearch}
+        renderList={children as any}
+        footer={footer as any}
+        onScroll={handleLeftScroll}
+        disabled={mergedDisabled}
+        direction={isRtl ? 'right' : 'left'}
+        showSelectAll={showSelectAll}
+        selectAllLabel={selectAllLabels[0]}
+        pagination={mergedPagination}
+        selectionsIcon={mergedSelectionsIcon}
+        {...listLocale}
+      />
+      <Actions
+        className={clsx(`${prefixCls}-actions`, mergedClassNames.actions)}
+        rightActive={rightActive}
+        moveToRight={moveToRight}
+        leftActive={leftActive}
+        actions={mergedActions}
+        moveToLeft={moveToLeft}
+        style={{
+          ...operationStyle,
+          ...mergedStyles.actions,
+        }}
+        disabled={mergedDisabled}
+        direction={dir}
+        oneWay={oneWay}
+      />
+      <Section<KeyWise<RecordType>>
+        prefixCls={prefixCls}
+        style={handleListStyle('right')}
+        classNames={mergedClassNames}
+        styles={mergedStyles}
+        titleText={rightTitle}
+        dataSource={rightDataSource as any}
+        filterOption={filterOption}
+        checkedKeys={targetSelectedKeys}
+        handleFilter={rightFilter}
+        handleClear={handleRightClear}
+        onItemSelect={onRightItemSelect}
+        onItemSelectAll={onRightItemSelectAll}
+        onItemRemove={onRightItemRemove}
+        render={render}
+        showSearch={showSearch}
+        renderList={children as any}
+        footer={footer as any}
+        onScroll={handleRightScroll}
+        disabled={mergedDisabled}
+        direction={isRtl ? 'left' : 'right'}
+        showSelectAll={showSelectAll}
+        selectAllLabel={selectAllLabels[1]}
+        showRemove={oneWay}
+        pagination={mergedPagination}
+        selectionsIcon={mergedSelectionsIcon}
+        {...listLocale}
+      />
+    </div>
+  );
+};
+
+if (process.env.NODE_ENV !== 'production') {
+  Transfer.displayName = 'Transfer';
 }
 
-polyfill(Transfer);
+Transfer.List = Section;
+Transfer.Search = Search;
+Transfer.Operation = Actions;
 
 export default Transfer;

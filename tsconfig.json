@@ -1,20 +1,30 @@
 {
   "compilerOptions": {
-    "baseUrl": "./",
-    "paths": {
-      "antd": ["components/index.tsx"],
-      "antd/es/*": ["components/*"]
-    },
-    "strictNullChecks": true,
-    "moduleResolution": "node",
-    "esModuleInterop": true,
+    "target": "es2020",
+    "jsx": "react",
+    "jsxFactory": "React.createElement",
+    "jsxFragmentFactory": "React.Fragment",
+    "lib": ["dom", "es2017"],
     "experimentalDecorators": true,
-    "jsx": "preserve",
-    "noUnusedParameters": true,
-    "noUnusedLocals": true,
+    "module": "esnext",
+    "moduleResolution": "Bundler",
+    "paths": {
+      "@@/*": ["./.dumi/tmp/*"],
+      "antd": ["./components/index.ts"],
+      "antd/es/*": ["./components/*"],
+      "antd/lib/*": ["./components/*"],
+      "antd/locale/*": ["./components/locale/*"]
+    },
+    "resolvePackageJsonExports": true,
+    "strict": true,
+    "strictNullChecks": true,
     "noImplicitAny": true,
-    "target": "es6",
-    "lib": ["dom", "es2017"]
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "stripInternal": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true
   },
+  "include": [".dumirc.ts", "**/*"],
   "exclude": ["node_modules", "lib", "es"]
 }

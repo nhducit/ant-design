@@ -1,82 +1,79 @@
 import * as React from 'react';
-import classNames from 'classnames';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
-import warning from '../_util/warning';
-import { composeRef } from '../_util/ref';
+import type { JSX } from 'react';
+import { clsx } from 'clsx';
 
-export interface TypographyProps {
+import type { DirectionType } from '../config-provider';
+import { useComponentConfig } from '../config-provider/context';
+import useStyle from './style';
+
+export interface TypographyProps<C extends keyof JSX.IntrinsicElements>
+  extends React.HTMLAttributes<HTMLElement> {
   id?: string;
   prefixCls?: string;
   className?: string;
+  rootClassName?: string;
   style?: React.CSSProperties;
   children?: React.ReactNode;
-  ['aria-label']?: string;
+  /** @internal */
+  component?: C;
+  'aria-label'?: string;
+  direction?: DirectionType;
 }
 
-interface InternalTypographyProps extends TypographyProps {
-  component?: string;
-  /** @deprecated Use `ref` directly if using React 16 */
-  setContentRef?: (node: HTMLElement) => void;
-}
+interface InternalTypographyProps<C extends keyof JSX.IntrinsicElements>
+  extends TypographyProps<C> {}
 
-const Typography: React.RefForwardingComponent<{}, InternalTypographyProps> = (
-  {
+const Typography = React.forwardRef<
+  HTMLElement,
+  InternalTypographyProps<keyof JSX.IntrinsicElements>
+>((props, ref) => {
+  const {
     prefixCls: customizePrefixCls,
-    component = 'article',
+    component: Component = 'article',
     className,
-    'aria-label': ariaLabel,
-    setContentRef,
+    rootClassName,
     children,
+    direction: typographyDirection,
+    style,
     ...restProps
-  },
-  ref,
-) => {
-  let mergedRef = ref;
+  } = props;
 
-  if (setContentRef) {
-    warning(false, 'Typography', '`setContentRef` is deprecated. Please use `ref` instead.');
-    mergedRef = composeRef(ref, setContentRef);
-  }
+  const {
+    getPrefixCls,
+    direction: contextDirection,
+    className: contextClassName,
+    style: contextStyle,
+  } = useComponentConfig('typography');
+
+  const direction = typographyDirection ?? contextDirection;
+  const prefixCls = getPrefixCls('typography', customizePrefixCls);
+
+  // Style
+  const [hashId, cssVarCls] = useStyle(prefixCls);
+  const componentClassName = clsx(
+    prefixCls,
+    contextClassName,
+    {
+      [`${prefixCls}-rtl`]: direction === 'rtl',
+    },
+    className,
+    rootClassName,
+    hashId,
+    cssVarCls,
+  );
+
+  const mergedStyle: React.CSSProperties = { ...contextStyle, ...style };
 
   return (
-    <ConfigConsumer>
-      {({ getPrefixCls }: ConfigConsumerProps) => {
-        const Component = component as any;
-        const prefixCls = getPrefixCls('typography', customizePrefixCls);
-
-        return (
-          <Component
-            className={classNames(prefixCls, className)}
-            aria-label={ariaLabel}
-            ref={mergedRef}
-            {...restProps}
-          >
-            {children}
-          </Component>
-        );
-      }}
-    </ConfigConsumer>
+    // @ts-expect-error: Expression produces a union type that is too complex to represent.
+    <Component className={componentClassName} style={mergedStyle} ref={ref} {...restProps}>
+      {children}
+    </Component>
   );
-};
+});
 
-let RefTypography;
-
-if (React.forwardRef) {
-  RefTypography = React.forwardRef(Typography);
-  RefTypography.displayName = 'Typography';
-} else {
-  class TypographyWrapper extends React.Component<TypographyProps, {}> {
-    state = {};
-
-    render() {
-      return <Typography {...this.props} />;
-    }
-  }
-
-  RefTypography = TypographyWrapper;
+if (process.env.NODE_ENV !== 'production') {
+  Typography.displayName = 'Typography';
 }
 
-// es default export should use const instead of let
-const ExportTypography = (RefTypography as unknown) as React.FC<TypographyProps>;
-
-export default ExportTypography;
+export default Typography;

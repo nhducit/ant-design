@@ -1,159 +1,250 @@
 import * as React from 'react';
-import omit from 'omit.js';
-import classNames from 'classnames';
-import { polyfill } from 'react-lifecycles-compat';
-import ResizeObserver from 'rc-resize-observer';
-import calculateNodeHeight from './calculateNodeHeight';
-import { ConfigConsumer, ConfigConsumerProps } from '../config-provider';
-import raf from '../_util/raf';
-import warning from '../_util/warning';
+import { forwardRef } from 'react';
+import type {
+  TextAreaProps as RcTextAreaProps,
+  TextAreaRef as RcTextAreaRef,
+} from '@rc-component/textarea';
+import RcTextArea from '@rc-component/textarea';
+import { clsx } from 'clsx';
 
-export interface AutoSizeType {
-  minRows?: number;
-  maxRows?: number;
+import getAllowClear from '../_util/getAllowClear';
+import { useMergeSemantic } from '../_util/hooks';
+import type { SemanticClassNamesType, SemanticStylesType } from '../_util/hooks';
+import type { InputStatus } from '../_util/statusUtils';
+import { getMergedStatus, getStatusClassNames } from '../_util/statusUtils';
+import { devUseWarning } from '../_util/warning';
+import type { Variant } from '../config-provider';
+import { useComponentConfig } from '../config-provider/context';
+import DisabledContext from '../config-provider/DisabledContext';
+import useCSSVarCls from '../config-provider/hooks/useCSSVarCls';
+import useSize from '../config-provider/hooks/useSize';
+import type { SizeType } from '../config-provider/SizeContext';
+import { FormItemInputContext } from '../form/context';
+import useVariant from '../form/hooks/useVariants';
+import { useCompactItemContext } from '../space/Compact';
+import type { InputFocusOptions } from './Input';
+import { triggerFocus } from './Input';
+import { useSharedStyle } from './style';
+import useStyle from './style/textarea';
+
+export type TextAreaSemanticName = keyof TextAreaSemanticClassNames & keyof TextAreaSemanticStyles;
+
+export type TextAreaSemanticClassNames = {
+  root?: string;
+  textarea?: string;
+  count?: string;
+};
+
+export type TextAreaSemanticStyles = {
+  root?: React.CSSProperties;
+  textarea?: React.CSSProperties;
+  count?: React.CSSProperties;
+};
+
+export type TextAreaClassNamesType = SemanticClassNamesType<
+  TextAreaProps,
+  TextAreaSemanticClassNames
+>;
+
+export type TextAreaStylesType = SemanticStylesType<TextAreaProps, TextAreaSemanticStyles>;
+
+export interface TextAreaProps extends Omit<RcTextAreaProps, 'suffix' | 'classNames' | 'styles'> {
+  /** @deprecated Use `variant` instead */
+  bordered?: boolean;
+  size?: SizeType;
+  status?: InputStatus;
+  rootClassName?: string;
+  /**
+   * @since 5.13.0
+   * @default "outlined"
+   */
+  variant?: Variant;
+  classNames?: TextAreaClassNamesType;
+  styles?: TextAreaStylesType;
 }
 
-export type HTMLTextareaProps = React.TextareaHTMLAttributes<HTMLTextAreaElement>;
-
-export interface TextAreaProps extends HTMLTextareaProps {
-  prefixCls?: string;
-  /* deprecated, use autoSize instead */
-  autosize?: boolean | AutoSizeType;
-  autoSize?: boolean | AutoSizeType;
-  onPressEnter?: React.KeyboardEventHandler<HTMLTextAreaElement>;
+export interface TextAreaRef {
+  focus: (options?: InputFocusOptions) => void;
+  blur: () => void;
+  resizableTextArea?: RcTextAreaRef['resizableTextArea'];
+  nativeElement: HTMLElement | null;
 }
 
-export interface TextAreaState {
-  textareaStyles?: React.CSSProperties;
-  /** We need add process style to disable scroll first and then add back to avoid unexpected scrollbar  */
-  resizing?: boolean;
-}
+const TextArea = forwardRef<TextAreaRef, TextAreaProps>((props, ref) => {
+  const {
+    prefixCls: customizePrefixCls,
+    bordered = true,
+    size: customizeSize,
+    disabled: customDisabled,
+    status: customStatus,
+    allowClear,
+    classNames,
+    rootClassName,
+    className,
+    style,
+    styles,
+    variant: customVariant,
+    showCount,
+    onMouseDown,
+    onResize,
+    ...rest
+  } = props;
 
-class TextArea extends React.Component<TextAreaProps, TextAreaState> {
-  nextFrameActionId: number;
-
-  resizeFrameId: number;
-
-  state = {
-    textareaStyles: {},
-    resizing: false,
-  };
-
-  private textAreaRef: HTMLTextAreaElement;
-
-  componentDidMount() {
-    this.resizeTextarea();
+  if (process.env.NODE_ENV !== 'production') {
+    const { deprecated } = devUseWarning('TextArea');
+    deprecated(!('bordered' in props), 'bordered', 'variant');
   }
 
-  componentDidUpdate(prevProps: TextAreaProps) {
-    // Re-render with the new content then recalculate the height as required.
-    if (prevProps.value !== this.props.value) {
-      this.resizeTextarea();
-    }
-  }
+  const {
+    getPrefixCls,
+    direction,
+    allowClear: contextAllowClear,
+    autoComplete: contextAutoComplete,
+    className: contextClassName,
+    style: contextStyle,
+    classNames: contextClassNames,
+    styles: contextStyles,
+  } = useComponentConfig('textArea');
 
-  componentWillUnmount() {
-    raf.cancel(this.nextFrameActionId);
-    raf.cancel(this.resizeFrameId);
-  }
+  // =================== Disabled ===================
+  const disabled = React.useContext(DisabledContext);
+  const mergedDisabled = customDisabled ?? disabled;
 
-  saveTextAreaRef = (textArea: HTMLTextAreaElement) => {
-    this.textAreaRef = textArea;
-  };
+  // ==================== Status ====================
+  const {
+    status: contextStatus,
+    hasFeedback,
+    feedbackIcon,
+  } = React.useContext(FormItemInputContext);
+  const mergedStatus = getMergedStatus(contextStatus, customStatus);
 
-  handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    if (!('value' in this.props)) {
-      this.resizeTextarea();
-    }
-    const { onChange } = this.props;
-    if (onChange) {
-      onChange(e);
-    }
-  };
+  const [mergedClassNames, mergedStyles] = useMergeSemantic<
+    TextAreaClassNamesType,
+    TextAreaStylesType,
+    TextAreaProps
+  >([contextClassNames, classNames], [contextStyles, styles], {
+    props,
+  });
 
-  handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    const { onPressEnter, onKeyDown } = this.props;
-    if (e.keyCode === 13 && onPressEnter) {
-      onPressEnter(e);
-    }
-    if (onKeyDown) {
-      onKeyDown(e);
-    }
-  };
+  // ===================== Ref ======================
+  const innerRef = React.useRef<RcTextAreaRef>(null);
 
-  resizeOnNextFrame = () => {
-    raf.cancel(this.nextFrameActionId);
-    this.nextFrameActionId = raf(this.resizeTextarea);
-  };
+  React.useImperativeHandle(ref, () => ({
+    resizableTextArea: innerRef.current?.resizableTextArea,
+    focus: (option?: InputFocusOptions) => {
+      triggerFocus(innerRef.current?.resizableTextArea?.textArea, option);
+    },
+    blur: () => innerRef.current?.blur(),
+    nativeElement: innerRef.current?.nativeElement || null,
+  }));
 
-  resizeTextarea = () => {
-    const autoSize = this.props.autoSize || this.props.autosize;
-    if (!autoSize || !this.textAreaRef) {
-      return;
-    }
-    const { minRows, maxRows } = autoSize as AutoSizeType;
-    const textareaStyles = calculateNodeHeight(this.textAreaRef, false, minRows, maxRows);
-    this.setState({ textareaStyles, resizing: true }, () => {
-      raf.cancel(this.resizeFrameId);
-      this.resizeFrameId = raf(() => {
-        this.setState({ resizing: false });
-      });
-    });
-  };
+  const prefixCls = getPrefixCls('input', customizePrefixCls);
 
-  focus() {
-    this.textAreaRef.focus();
-  }
+  // ==================== Style =====================
+  const rootCls = useCSSVarCls(prefixCls);
+  const [hashId, cssVarCls] = useSharedStyle(prefixCls, rootClassName);
+  useStyle(prefixCls, rootCls);
 
-  blur() {
-    this.textAreaRef.blur();
-  }
+  // ================= Compact Item =================
+  const { compactSize, compactItemClassnames } = useCompactItemContext(prefixCls, direction);
 
-  renderTextArea = ({ getPrefixCls }: ConfigConsumerProps) => {
-    const { textareaStyles, resizing } = this.state;
-    const { prefixCls: customizePrefixCls, className, disabled, autoSize, autosize } = this.props;
-    const { ...props } = this.props;
-    const otherProps = omit(props, ['prefixCls', 'onPressEnter', 'autoSize', 'autosize']);
-    const prefixCls = getPrefixCls('input', customizePrefixCls);
-    const cls = classNames(prefixCls, className, {
-      [`${prefixCls}-disabled`]: disabled,
-    });
+  // ===================== Size =====================
+  const mergedSize = useSize((ctx) => customizeSize ?? compactSize ?? ctx);
 
-    warning(
-      autosize === undefined,
-      'Input.TextArea',
-      'autosize is deprecated, please use autoSize instead.',
-    );
+  const [variant, enableVariantCls] = useVariant('textArea', customVariant, bordered);
 
-    const style = {
-      ...props.style,
-      ...textareaStyles,
-      ...(resizing ? { overflow: 'hidden' } : null),
+  const mergedAllowClear = getAllowClear(allowClear ?? contextAllowClear);
+
+  // ==================== Resize ====================
+  // https://github.com/ant-design/ant-design/issues/51594
+  const [isMouseDown, setIsMouseDown] = React.useState(false);
+
+  // When has wrapper, resize will make as dirty for `resize: both` style
+  const [resizeDirty, setResizeDirty] = React.useState(false);
+
+  const onInternalMouseDown: typeof onMouseDown = (e) => {
+    setIsMouseDown(true);
+    onMouseDown?.(e);
+
+    const onMouseUp = () => {
+      setIsMouseDown(false);
+      document.removeEventListener('mouseup', onMouseUp);
     };
-    // Fix https://github.com/ant-design/ant-design/issues/6776
-    // Make sure it could be reset when using form.getFieldDecorator
-    if ('value' in otherProps) {
-      otherProps.value = otherProps.value || '';
-    }
-    return (
-      <ResizeObserver onResize={this.resizeOnNextFrame} disabled={!(autoSize || autosize)}>
-        <textarea
-          {...otherProps}
-          className={cls}
-          style={style}
-          onKeyDown={this.handleKeyDown}
-          onChange={this.handleTextareaChange}
-          ref={this.saveTextAreaRef}
-        />
-      </ResizeObserver>
-    );
+
+    document.addEventListener('mouseup', onMouseUp);
   };
 
-  render() {
-    return <ConfigConsumer>{this.renderTextArea}</ConfigConsumer>;
-  }
-}
+  const onInternalResize: RcTextAreaProps['onResize'] = (size) => {
+    onResize?.(size);
 
-polyfill(TextArea);
+    // Change to dirty since this maybe from the `resize: both` style
+    if (isMouseDown && typeof getComputedStyle === 'function') {
+      const ele = innerRef.current?.nativeElement?.querySelector('textarea');
+
+      if (ele && getComputedStyle(ele).resize === 'both') {
+        setResizeDirty(true);
+      }
+    }
+  };
+
+  // ==================== Render ====================
+  return (
+    <RcTextArea
+      autoComplete={contextAutoComplete}
+      {...rest}
+      style={{ ...mergedStyles.root, ...contextStyle, ...style }}
+      styles={mergedStyles}
+      disabled={mergedDisabled}
+      allowClear={mergedAllowClear}
+      className={clsx(
+        cssVarCls,
+        rootCls,
+        className,
+        rootClassName,
+        compactItemClassnames,
+        contextClassName,
+        mergedClassNames.root,
+        // Only for wrapper
+        {
+          [`${prefixCls}-textarea-affix-wrapper-resize-dirty`]: resizeDirty,
+        },
+      )}
+      classNames={{
+        ...mergedClassNames,
+        textarea: clsx(
+          {
+            [`${prefixCls}-sm`]: mergedSize === 'small',
+            [`${prefixCls}-lg`]: mergedSize === 'large',
+          },
+          hashId,
+          mergedClassNames.textarea,
+          isMouseDown && `${prefixCls}-mouse-active`,
+        ),
+        variant: clsx(
+          {
+            [`${prefixCls}-${variant}`]: enableVariantCls,
+          },
+          getStatusClassNames(prefixCls, mergedStatus),
+        ),
+        affixWrapper: clsx(
+          `${prefixCls}-textarea-affix-wrapper`,
+          {
+            [`${prefixCls}-affix-wrapper-rtl`]: direction === 'rtl',
+            [`${prefixCls}-affix-wrapper-sm`]: mergedSize === 'small',
+            [`${prefixCls}-affix-wrapper-lg`]: mergedSize === 'large',
+            [`${prefixCls}-textarea-show-count`]: showCount || props.count?.show,
+          },
+          hashId,
+        ),
+      }}
+      prefixCls={prefixCls}
+      suffix={hasFeedback && <span className={`${prefixCls}-textarea-suffix`}>{feedbackIcon}</span>}
+      showCount={showCount}
+      ref={innerRef}
+      onResize={onInternalResize}
+      onMouseDown={onInternalMouseDown}
+    />
+  );
+});
 
 export default TextArea;
